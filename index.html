@@ -1654,18 +1654,6 @@
             </div>
           </div>
 
-          <div class="card no-print">
-            <div class="toolbar-filter" style="margin-bottom:0;">
-              <label style="font-weight:700;">Pilih Jadwal Ujian:</label>
-              <select id="reportExamSelect" class="form-control" style="min-width:300px;" onchange="loadExamResultsAndAnalysis('RESULTS')">
-                <option value="">-- Pilih Ujian untuk Melihat Laporan --</option>
-              </select>
-              <button class="btn btn-primary" onclick="loadExamResultsAndAnalysis('RESULTS')">
-                <i class="fa-solid fa-magnifying-glass"></i> Tampilkan Laporan
-              </button>
-            </div>
-          </div>
-
           <div id="reportContentContainer" class="hidden">
             <!-- Kop Surat Cetak Resmi -->
             <div class="card" style="text-align:center; border-bottom:3px double #0f172a;">
@@ -2046,6 +2034,42 @@
                 </thead>
                 <tbody id="schoolsTableBody"></tbody>
               </table>
+            </div>
+          </div>
+        </section>
+        <!-- ==================== TAB 17: BACKUP & RESTORE (SUPER_ADMIN ONLY) ==================== -->
+        <section id="tabBackupRestore" class="teacher-tab hidden">
+          <div class="page-header">
+            <div class="page-title">
+              <h1>Backup & Restore Database CBT</h1>
+              <p>Unduh cadangan seluruh data master, bank soal, jadwal ujian, dan hasil peserta dalam format JSON.</p>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title"><i class="fa-solid fa-cloud-arrow-down" style="color:var(--primary);"></i> Backup Data Sistem</div>
+              </div>
+              <p style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
+                Mengekspor seluruh data sekolah, guru, siswa, kelas, mata pelajaran, bank soal, dan hasil ujian ke dalam satu file cadangan (<code>.json</code>).
+              </p>
+              <button type="button" class="btn btn-primary btn-block" onclick="handleExportFullBackup()">
+                <i class="fa-solid fa-download"></i> Unduh File Backup Sekarang (.json)
+              </button>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div class="card-title"><i class="fa-solid fa-cloud-arrow-up" style="color:var(--warning);"></i> Restore Data dari File Backup</div>
+              </div>
+              <div class="form-group">
+                <label>Pilih File Cadangan (.json)</label>
+                <input type="file" id="restoreBackupFileInput" class="form-control" accept=".json">
+              </div>
+              <button type="button" class="btn btn-warning btn-block" onclick="handleRestoreFullBackup()">
+                <i class="fa-solid fa-upload"></i> Pulihkan Data (Restore)
+              </button>
             </div>
           </div>
         </section>
@@ -2882,25 +2906,63 @@
       document.getElementById('loginPassword').value = '';
     }
 
+    const SUPER_ADMIN_ROLES = ['SUPER_ADMIN', 'ADMIN'];
+    const ADMIN_ROLES = ['SUPER_ADMIN', 'ADMIN_SEKOLAH', 'ADMIN'];
+
+    function isSuperAdminRole() {
+      const r = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
+      return SUPER_ADMIN_ROLES.includes(r);
+    }
+
+    function isSchoolAdminRole() {
+      const r = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
+      return ADMIN_ROLES.includes(r);
+    }
+
     function applyRolePermissionsUI() {
-      const role = STATE.session ? STATE.session.Role : '';
-      const isAdmin = (role === 'ADMIN');
+      const role = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
+      const isSuper = SUPER_ADMIN_ROLES.includes(role);
+      const isAdmin = ADMIN_ROLES.includes(role);
+      const isSchoolOnly = (role === 'ADMIN_SEKOLAH' || role === 'SEKOLAH');
+
+      document.querySelectorAll('[data-super-admin-only="true"]').forEach(el => {
+        el.classList.toggle('hidden', !isSuper);
+      });
+
       document.querySelectorAll('[data-admin-only="true"]').forEach(el => {
         el.classList.toggle('hidden', !isAdmin);
       });
+
+      document.querySelectorAll('[data-hide-for-school="true"]').forEach(el => {
+        el.classList.toggle('hidden', isSchoolOnly);
+      });
+
+      const regionCard = document.getElementById('superAdminRegionFilterCard');
+      if (regionCard) {
+        regionCard.classList.toggle('hidden', !isSuper);
+      }
     }
 
     function routeByRole() {
       document.getElementById('loginView').classList.add('hidden');
-      if (STATE.session && STATE.session.Role) STATE.session.Role = String(STATE.session.Role).trim().toUpperCase();
-      if (STATE.session.Role === 'GURU' || STATE.session.Role === 'ADMIN') {
+      if (STATE.session && STATE.session.Role) {
+        STATE.session.Role = String(STATE.session.Role).trim().toUpperCase();
+      }
+      const role = STATE.session ? STATE.session.Role : '';
+
+      if (['SUPER_ADMIN', 'ADMIN_SEKOLAH', 'ADMIN', 'GURU'].includes(role)) {
         document.getElementById('studentDashboardView').classList.add('hidden');
         document.getElementById('examRunnerView').classList.add('hidden');
         document.getElementById('teacherAppView').classList.remove('hidden');
 
-        const roleLabel = STATE.session.Role === 'ADMIN' ? 'Administrator' : 'Guru';
+        const roleLabels = {
+          SUPER_ADMIN: 'Super Admin Wilayah',
+          ADMIN: 'Administrator',
+          ADMIN_SEKOLAH: 'Admin Sekolah',
+          GURU: 'Guru'
+        };
         document.getElementById('topbarTeacherName').innerHTML =
-          `<i class="fa-solid fa-user-tie"></i> ${escapeHtml(STATE.session.FullName)} (${roleLabel})`;
+          `<i class="fa-solid fa-user-shield"></i> ${escapeHtml(STATE.session.FullName)} (${roleLabels[role] || role})`;
 
         applyRolePermissionsUI();
         switchTeacherTab('tabDashboard');
@@ -7098,6 +7160,69 @@
         showToast(res.message || 'Sekolah berhasil dihapus.', 'success');
         refreshTeacherData();
       }
+    }
+
+    /* ================= MODUL BACKUP & RESTORE ================= */
+    function initBackupRestorePanel() {
+      const input = document.getElementById('restoreBackupFileInput');
+      if (input) input.value = '';
+    }
+
+    function handleExportFullBackup() {
+      const backupPayload = {
+        exportedAt: new Date().toISOString(),
+        exportedBy: STATE.session ? STATE.session.FullName : 'Administrator',
+        settings: STATE.settings,
+        master: STATE.master
+      };
+      const blob = new Blob([JSON.stringify(backupPayload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Backup_CBT_MultiSekolah_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('File backup database berhasil diunduh.', 'success');
+    }
+
+    async function handleRestoreFullBackup() {
+      const fileInput = document.getElementById('restoreBackupFileInput');
+      if (!fileInput || !fileInput.files || !fileInput.files[0]) {
+        showToast('Pilih file backup (.json) terlebih dahulu.', 'warning');
+        return;
+      }
+
+      const ok = await showConfirmDialog({
+        title: 'Konfirmasi Restore Database?',
+        message: 'Data yang ada pada file backup akan disinkronkan ke server Supabase. Lanjutkan proses pemulihan?',
+        confirmText: 'Ya, Restore Data',
+        type: 'warning',
+        icon: 'fa-database'
+      });
+      if (!ok) return;
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const parsed = JSON.parse(e.target.result);
+          if (!parsed || !parsed.master) {
+            showToast('Format file backup JSON tidak valid.', 'error');
+            return;
+          }
+          const res = await callBackend('restoreFullBackup', [STATE.token, parsed], 'Memulihkan data ke Supabase...');
+          if (res && res.success) {
+            showToast(res.message || 'Restore data berhasil!', 'success');
+            refreshTeacherData();
+          } else {
+            showToast((res && res.message) || 'Gagal memulihkan data backup.', 'error');
+          }
+        } catch (err) {
+          showToast('File JSON rusak atau tidak dapat dibaca: ' + err.message, 'error');
+        }
+      };
+      reader.readAsText(fileInput.files[0]);
     }
   </script>
 </body>
