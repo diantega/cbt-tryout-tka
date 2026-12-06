@@ -1005,14 +1005,14 @@
           <i class="fa-solid fa-user-graduate"></i> Data Siswa & Impor
         </button>
 
-        <div class="nav-section-label">Manajemen Soal</div>
-        <button class="nav-btn" data-tab="tabBanks" onclick="switchTeacherTab('tabBanks')">
+        <div class="nav-section-label" data-hide-for-school="true">Manajemen Soal</div>
+        <button class="nav-btn" data-tab="tabBanks" data-hide-for-school="true" onclick="switchTeacherTab('tabBanks')">
           <i class="fa-solid fa-folder-tree"></i> Bank Soal
         </button>
-        <button class="nav-btn" data-tab="tabQuestions" onclick="switchTeacherTab('tabQuestions')">
+        <button class="nav-btn" data-tab="tabQuestions" data-hide-for-school="true" onclick="switchTeacherTab('tabQuestions')">
           <i class="fa-solid fa-list-check"></i> Editor & Daftar Soal
         </button>
-        <button class="nav-btn" data-tab="tabWordImport" onclick="switchTeacherTab('tabWordImport')">
+        <button class="nav-btn" data-tab="tabWordImport" data-hide-for-school="true" onclick="switchTeacherTab('tabWordImport')">
           <i class="fa-solid fa-file-word"></i> Impor Soal Word (.docx)
         </button>
 
@@ -6261,15 +6261,20 @@
     }
 
     // Override pengaturan hak akses tombol & sidebar berdasarkan Role
-    applyRolePermissionsUI = function() {
+   applyRolePermissionsUI = function() {
+      const role = STATE.session ? String(STATE.session.Role || '').toUpperCase() : '';
       const isSuper = isSuperAdminRole();
       const isAdmin = isSchoolAdminRole();
+      const isSchoolRole = (role === 'ADMIN_SEKOLAH' || role === 'SEKOLAH');
 
       document.querySelectorAll('[data-super-admin-only="true"]').forEach(el => {
         el.classList.toggle('hidden', !isSuper);
       });
       document.querySelectorAll('[data-admin-only="true"]').forEach(el => {
         el.classList.toggle('hidden', !isAdmin);
+      });
+      document.querySelectorAll('[data-hide-for-school="true"]').forEach(el => {
+        el.classList.toggle('hidden', isSchoolRole);
       });
 
       const regionCard = document.getElementById('superAdminRegionFilterCard');
@@ -6309,6 +6314,13 @@
     // Proteksi perpindahan tab untuk GURU, ADMIN_SEKOLAH, dan SUPER_ADMIN
     const _baseSwitchTab = switchTeacherTab;
     switchTeacherTab = function(tabId) {
+      const role = STATE.session ? String(STATE.session.Role || '').toUpperCase() : '';
+      const isSchoolRole = (role === 'ADMIN_SEKOLAH' || role === 'SEKOLAH');
+
+      if (['tabBanks', 'tabQuestions', 'tabWordImport'].includes(tabId) && isSchoolRole) {
+        showToast('Akses ditolak: Menu Manajemen Soal tidak tersedia untuk akun Sekolah.', 'warning');
+        return;
+      }
       if (tabId === 'tabSchools' && !isSuperAdminRole()) {
         showToast('Akses ditolak: Manajemen Sekolah hanya untuk Super Admin Wilayah.', 'warning');
         return;
