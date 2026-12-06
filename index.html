@@ -1036,8 +1036,8 @@
           <i class="fa-solid fa-print"></i> Cetak Kartu, Daftar Hadir & BA
         </button>
 
-        <div class="nav-section-label" data-admin-only="true">System</div>
-        <button class="nav-btn" data-tab="tabBackupRestore" data-admin-only="true" onclick="switchTeacherTab('tabBackupRestore')">
+        <div class="nav-section-label hidden" data-super-admin-only="true">System</div>
+        <button class="nav-btn hidden" data-tab="tabBackupRestore" data-super-admin-only="true" onclick="switchTeacherTab('tabBackupRestore')">
           <i class="fa-solid fa-database"></i> Backup & Restore
         </button>
       </nav>
@@ -6321,11 +6321,11 @@
         showToast('Akses ditolak: Menu Manajemen Soal tidak tersedia untuk akun Sekolah.', 'warning');
         return;
       }
-      if (tabId === 'tabSchools' && !isSuperAdminRole()) {
-        showToast('Akses ditolak: Manajemen Sekolah hanya untuk Super Admin Wilayah.', 'warning');
+      if (['tabSchools', 'tabBackupRestore'].includes(tabId) && !isSuperAdminRole()) {
+        showToast('Akses ditolak: Menu ini hanya tersedia untuk Super Admin Wilayah.', 'warning');
         return;
       }
-      const adminOnlyTabs = ['tabSettings', 'tabTeachers', 'tabSubjects', 'tabClasses', 'tabStudents', 'tabExams', 'tabTokenRelease', 'tabResults', 'tabItemAnalysis', 'tabMonitoring', 'tabPrintAdmin', 'tabBackupRestore'];
+      const adminOnlyTabs = ['tabSettings', 'tabTeachers', 'tabSubjects', 'tabClasses', 'tabStudents', 'tabExams', 'tabTokenRelease', 'tabResults', 'tabItemAnalysis', 'tabMonitoring', 'tabPrintAdmin'];
       if (adminOnlyTabs.includes(tabId) && !isSchoolAdminRole()) {
         showToast('Akses ditolak: Menu ini hanya tersedia untuk Admin Sekolah / Super Admin.', 'warning');
         return;
