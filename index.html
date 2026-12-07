@@ -4398,11 +4398,40 @@
     /* ================= CRUD 7: MANAJEMEN UJIAN ================= */
     function renderDashboardExamsTable() {
       const tbody = document.getElementById('dashboardExamsTableBody');
-      const list = STATE.master.exams.slice().reverse().slice(0, 8);
+      if (!tbody) return;
+
+      const f = STATE.activeRegionFilter || {};
+      const hasFilter = Boolean(f.level || f.kabupaten || f.kapanewon || f.schoolId);
+
+      let sourceExams = STATE.master.exams || [];
+
+      if (hasFilter) {
+        const matchingSchoolIds = new Set(
+          (STATE.master.schools || [])
+            .filter(s => {
+              if (f.level && detectSchoolLevel(s) !== f.level) return false;
+              if (f.kabupaten && String(s.Kabupaten || '').toLowerCase() !== f.kabupaten) return false;
+              if (f.kapanewon && String(s.Kapanewon || '').toLowerCase() !== f.kapanewon) return false;
+              if (f.schoolId && String(s.SchoolID) !== String(f.schoolId)) return false;
+              return true;
+            })
+            .map(s => String(s.SchoolID))
+        );
+
+        sourceExams = sourceExams.filter(ex => {
+          if (f.schoolId) {
+            return String(ex.SchoolID || '') === String(f.schoolId);
+          }
+          return !ex.SchoolID || matchingSchoolIds.has(String(ex.SchoolID));
+        });
+      }
+
+      const list = sourceExams.slice().reverse().slice(0, 8);
       if (list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:20px;">Belum ada jadwal ujian yang dibuat.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:20px;">Tidak ada jadwal ujian yang sesuai dengan filter wilayah/sekolah.</td></tr>';
         return;
       }
+
       tbody.innerHTML = list.map(ex => `
         <tr>
           <td><strong>${escapeHtml(ex.ExamTitle)}</strong></td>
@@ -4416,7 +4445,7 @@
         </tr>
       `).join('');
     }
-
+    
     function renderExamStatusBadge(status) {
       if (status === 'Aktif') return '<span class="badge badge-green">Aktif</span>';
       if (status === 'Terjadwal') return '<span class="badge badge-blue">Terjadwal</span>';
@@ -7192,15 +7221,33 @@
       );
 
       const hasFilter = Boolean(level || kab || kap || schId);
-      const filteredStudents = hasFilter ? STATE.master.students.filter(x => matchingSchoolIds.has(String(x.SchoolID))) : STATE.master.students;
-      const filteredTeachers = hasFilter ? STATE.master.teachers.filter(x => matchingSchoolIds.has(String(x.SchoolID))) : STATE.master.teachers;
-      const filteredBanks = hasFilter ? STATE.master.banks.filter(x => !x.SchoolID || matchingSchoolIds.has(String(x.SchoolID))) : STATE.master.banks;
-      const filteredExams = hasFilter ? STATE.master.exams.filter(x => !x.SchoolID || matchingSchoolIds.has(String(x.SchoolID))) : STATE.master.exams;
+
+      const filteredStudents = hasFilter
+        ? STATE.master.students.filter(x => matchingSchoolIds.has(String(x.SchoolID)))
+        : STATE.master.students;
+
+      const filteredTeachers = hasFilter
+        ? STATE.master.teachers.filter(x => matchingSchoolIds.has(String(x.SchoolID)))
+        : STATE.master.teachers;
+
+      const filteredBanks = hasFilter
+        ? STATE.master.banks.filter(x => schId ? String(x.SchoolID || '') === String(schId) : (!x.SchoolID || matchingSchoolIds.has(String(x.SchoolID))))
+        : STATE.master.banks;
+
+      const filteredExams = hasFilter
+        ? STATE.master.exams.filter(x => schId ? String(x.SchoolID || '') === String(schId) : (!x.SchoolID || matchingSchoolIds.has(String(x.SchoolID))))
+        : STATE.master.exams;
+
+      const totalFilteredQuestions = filteredBanks.reduce((sum, b) => sum + (Number(b.QuestionCount) || 0), 0);
 
       document.getElementById('statStudents').textContent = filteredStudents.length;
       document.getElementById('statTeachers').textContent = filteredTeachers.length;
       document.getElementById('statBanks').textContent = filteredBanks.length;
+      document.getElementById('statQuestions').textContent = totalFilteredQuestions;
       document.getElementById('statActiveExams').textContent = filteredExams.filter(e => e.Status === 'Aktif').length;
+
+      // Perbarui tabel Daftar Ujian Terbaru mengikuti filter aktif
+      renderDashboardExamsTable();
     }
 
     function filterReportExamsDropdown() {
