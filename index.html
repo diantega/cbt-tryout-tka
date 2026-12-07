@@ -1367,6 +1367,12 @@
               <button class="btn btn-primary" onclick="openStudentModal()">
                 <i class="fa-solid fa-user-plus"></i> Tambah Siswa
               </button>
+              <button class="btn btn-warning hidden" data-super-admin-only="true" onclick="confirmDeleteStudentsByClass()">
+                <i class="fa-solid fa-user-minus"></i> Hapus Siswa Kelas Ini
+              </button>
+              <button class="btn btn-danger hidden" data-super-admin-only="true" onclick="confirmDeleteAllStudents()">
+                <i class="fa-solid fa-trash-can"></i> Hapus Semua Siswa
+              </button>
             </div>
           </div>
 
@@ -1664,6 +1670,12 @@
               </button>
               <button class="btn btn-outline" onclick="window.print()">
                 <i class="fa-solid fa-print"></i> Cetak Laporan / PDF
+              </button>
+              <button class="btn btn-danger hidden" data-super-admin-only="true" onclick="confirmDeleteCurrentExamReport()">
+                <i class="fa-solid fa-trash-can"></i> Hapus Laporan Ujian Ini
+              </button>
+              <button class="btn btn-danger hidden" data-super-admin-only="true" onclick="confirmDeleteAllExamReports()">
+                <i class="fa-solid fa-trash-can"></i> Hapus Semua Laporan
               </button>
             </div>
           </div>
@@ -3617,6 +3629,145 @@
       reader.readAsArrayBuffer(file);
     }
 
+
+    /* ================= FUNGSI HAPUS MASSAL SISWA & LAPORAN (SUPER ADMIN) ================= */
+    async function confirmDeleteStudentsByClass() {
+      const clsId = document.getElementById('filterStudentClass').value;
+      if (!clsId) {
+        showToast('Pilih kelas terlebih dahulu pada filter "-- Semua Kelas --" sebelum menghapus siswa per kelas.', 'warning');
+        return;
+      }
+
+      const clsObj = STATE.master.classes.find(c => String(c.ClassID) === String(clsId));
+      const clsName = clsObj ? clsObj.ClassName : clsId;
+      const targetStudents = filterStudentsByClassId(clsId, 'filterStudentClass');
+
+      if (targetStudents.length === 0) {
+        showToast('Tidak ada data siswa pada kelas "' + clsName + '".', 'warning');
+        return;
+      }
+
+      const ok = await showConfirmDialog({
+        title: 'Hapus Semua Siswa Kelas Ini?',
+        message: `Sebanyak <strong>${targetStudents.length} siswa</strong> pada kelas <strong>"${escapeHtml(clsName)}"</strong> akan dihapus secara permanen dari sistem.`
+      });
+      if (!ok) return;
+
+      // Coba panggil RPC khusus terlebih dahulu; jika tidak tersedia di backend, fallback hapus per siswa
+      let res = null;
+      try {
+        res = await callBackend('deleteStudentsByClass', [STATE.token, clsId], 'Menghapus ' + targetStudents.length + ' siswa kelas ' + clsName + '...');
+      } catch (e) {
+        res = null;
+      }
+
+      if (res && res.success) {
+        showToast(res.message || ('Berhasil menghapus ' + targetStudents.length + ' siswa kelas ' + clsName + '.'), 'success');
+        refreshTeacherData();
+        return;
+      }
+
+      showLoading('Menghapus ' + targetStudents.length + ' siswa kelas ' + clsName + '...');
+      let deletedCount = 0;
+      try {
+        for (const st of targetStudents) {
+          const r = await callBackend('deleteStudent', [STATE.token, st.StudentID], null);
+          if (r && r.success) deletedCount++;
+        }
+      } finally {
+        hideLoading();
+      }
+      showToast(`Berhasil menghapus ${deletedCount} siswa pada kelas ${clsName}.`, 'success');
+      refreshTeacherData();
+    }
+
+    async function confirmDeleteAllStudents() {
+      const total = (STATE.master.students || []).length;
+      if (total === 0) {
+        showToast('Tidak ada data siswa untuk dihapus.', 'warning');
+        return;
+      }
+
+      const ok = await showConfirmDialog({
+        title: 'Hapus Semua Data Siswa?',
+        message: `PERINGATAN: Seluruh data siswa berjumlah <strong>${total} siswa</strong> akan dihapus permanen dan tidak dapat dikembalikan!`
+      });
+      if (!ok) return;
+
+      let res = null;
+      try {
+        res = await callBackend('deleteAllStudents', [STATE.token], 'Menghapus seluruh data siswa...');
+      } catch (e) {
+        res = null;
+      }
+
+      if (res && res.success) {
+        showToast(res.message || 'Seluruh data siswa berhasil dihapus.', 'success');
+        refreshTeacherData();
+        return;
+      }
+
+      showLoading('Menghapus seluruh (' + total + ') data siswa...');
+      let deletedCount = 0;
+      try {
+        for (const st of [...STATE.master.students]) {
+          const r = await callBackend('deleteStudent', [STATE.token, st.StudentID], null);
+          if (r && r.success) deletedCount++;
+        }
+      } finally {
+        hideLoading();
+      }
+      showToast(`Berhasil menghapus ${deletedCount} data siswa.`, 'success');
+      refreshTeacherData();
+    }
+
+    async function confirmDeleteCurrentExamReport() {
+      const examId = document.getElementById('reportExamSelect').value;
+      if (!examId) {
+        showToast('Pilih jadwal ujian terlebih dahulu untuk menghapus laporannya.', 'warning');
+        return;
+      }
+
+      const ex = STATE.master.exams.find(e => String(e.ExamID) === String(examId));
+      const examTitle = ex ? ex.ExamTitle : examId;
+
+      const ok = await showConfirmDialog({
+        title: 'Hapus Laporan Ujian Ini?',
+        message: `Seluruh data hasil pengerjaan dan nilai peserta pada ujian <strong>"${escapeHtml(examTitle)}"</strong> akan dihapus secara permanen.`
+      });
+      if (!ok) return;
+
+      const res = await callBackend('deleteExamResultsByExam', [STATE.token, examId], 'Menghapus laporan hasil ujian...');
+      if (res && res.success) {
+        showToast(res.message || 'Laporan hasil ujian berhasil dihapus.', 'success');
+        STATE.currentReportData = null;
+        document.getElementById('reportContentContainer').classList.add('hidden');
+        document.getElementById('resultsReportTableBody').innerHTML = '';
+        refreshTeacherData();
+      } else {
+        showToast((res && res.message) || 'Gagal menghapus laporan hasil ujian.', 'error');
+      }
+    }
+
+    async function confirmDeleteAllExamReports() {
+      const ok = await showConfirmDialog({
+        title: 'Hapus Semua Laporan Ujian?',
+        message: 'PERINGATAN: Seluruh data laporan hasil ujian dan riwayat nilai semua peserta akan dihapus secara permanen!'
+      });
+      if (!ok) return;
+
+      const res = await callBackend('deleteAllExamResults', [STATE.token], 'Menghapus seluruh laporan hasil ujian...');
+      if (res && res.success) {
+        showToast(res.message || 'Seluruh laporan hasil ujian berhasil dihapus.', 'success');
+        STATE.currentReportData = null;
+        document.getElementById('reportContentContainer').classList.add('hidden');
+        document.getElementById('resultsReportTableBody').innerHTML = '';
+        refreshTeacherData();
+      } else {
+        showToast((res && res.message) || 'Gagal menghapus semua laporan ujian.', 'error');
+      }
+    }
+
     /* ================= CRUD 5: BANK SOAL ================= */
     function renderBanksTable() {
       const tbody = document.getElementById('banksTableBody');
@@ -4612,10 +4763,7 @@
             <label>Batas Maksimal Percobaan Siswa</label>
             <input type="number" id="mdlExAttempts" class="form-control" value="${ex.MaxAttempts || 1}" min="1">
           </div>
-          <div class="form-group">
-            <label>Standar KKM Ketuntasan</label>
-            <input type="number" id="mdlExKKM" class="form-control" value="${ex.KKM || 75}" min="0" max="100">
-          </div>
+
         </div>
 
         <div id="mdlManualQuestionsBox" class="card hidden" style="background:#f8fafc; padding:14px;">
@@ -4705,7 +4853,7 @@
         SelectedQuestionIDs: selectedManualQs,
         Token: document.getElementById('mdlExToken').value.trim(),
         MaxAttempts: parseInt(document.getElementById('mdlExAttempts').value, 10) || 1,
-        KKM: parseFloat(document.getElementById('mdlExKKM').value) || 75,
+        KKM: (document.getElementById('mdlExKKM') ? parseFloat(document.getElementById('mdlExKKM').value) : 75) || 75,
         RandomizeQuestions: document.getElementById('mdlExRandQ').checked,
         RandomizeOptions: document.getElementById('mdlExRandOpt').checked,
         ShowScore: document.getElementById('mdlExShowScore').checked,
