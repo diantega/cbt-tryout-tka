@@ -1596,7 +1596,7 @@
                     <th>Jadwal Pelaksanaan</th>
                     <th>Durasi & Soal</th>
                     <th>Token</th>
-                    <th>KKM & Publikasi</th>
+                    <th>Publikasi Nilai</th>
                     <th>Status</th>
                     <th style="width:190px;">Aksi</th>
                   </tr>
@@ -1990,15 +1990,6 @@
             </div>
           </div>
 
-          <div id="printPreviewWrapper" class="card hidden">
-            <div class="card-header no-print">
-              <div class="card-title"><i class="fa-solid fa-file-lines"></i> Preview Dokumen Siap Cetak</div>
-              <button class="btn btn-primary" onclick="triggerCustomPrintArea()">
-                <i class="fa-solid fa-print"></i> Cetak Sekarang / Simpan PDF
-              </button>
-            </div>
-            <div id="printArea"></div>
-          </div>
           <!-- PANEL TAMBAH, ISI & CETAK BERITA ACARA UJIAN -->
           <div class="card no-print">
             <div class="card-header">
@@ -3638,7 +3629,7 @@
         return;
       }
 
-      const clsObj = STATE.master.classes.find(c => String(c.ClassID) === String(clsId));
+      const clsObj = STATE.master.classes.find(c => String(c.ClassID).trim() === String(clsId).trim());
       const clsName = clsObj ? clsObj.ClassName : clsId;
       const targetStudents = filterStudentsByClassId(clsId, 'filterStudentClass');
 
@@ -3653,72 +3644,94 @@
       });
       if (!ok) return;
 
-      // Coba panggil RPC khusus terlebih dahulu; jika tidak tersedia di backend, fallback hapus per siswa
-      let res = null;
-      try {
-        res = await callBackend('deleteStudentsByClass', [STATE.token, clsId], 'Menghapus ' + targetStudents.length + ' siswa kelas ' + clsName + '...');
-      } catch (e) {
-        res = null;
-      }
-
-      if (res && res.success) {
-        showToast(res.message || ('Berhasil menghapus ' + targetStudents.length + ' siswa kelas ' + clsName + '.'), 'success');
-        refreshTeacherData();
-        return;
-      }
-
-      showLoading('Menghapus ' + targetStudents.length + ' siswa kelas ' + clsName + '...');
+      showLoading(`Menghapus ${targetStudents.length} siswa kelas ${clsName}...`);
       let deletedCount = 0;
       try {
-        for (const st of targetStudents) {
-          const r = await callBackend('deleteStudent', [STATE.token, st.StudentID], null);
-          if (r && r.success) deletedCount++;
+        // Eksekusi paralel per 10 siswa agar cepat namun aman dari rate-limit Supabase
+        const chunkSize = 10;
+        for (let i = 0; i < targetStudents.length; i += chunkSize) {
+          const chunk = targetStudents.slice(i, i + chunkSize);
+          const results = await Promise.all(
+            chunk.map(st => callBackend('deleteStudent', [STATE.token, st.StudentID], null).catch(() => null))
+          );
+          deletedCount += results.filter(r => r && r.success).length;
         }
       } finally {
         hideLoading();
       }
-      showToast(`Berhasil menghapus ${deletedCount} siswa pada kelas ${clsName}.`, 'success');
-      refreshTeacherData();
+
+      if (deletedCount > 0) {
+        showToast(`Berhasil menghapus ${deletedCount} siswa pada kelas ${clsName}.`, 'success');
+        await refreshTeacherData();
+      } else {
+        showToast('Gagal menghapus data siswa. Periksa hak akses akun Anda.', 'error');
+      }
     }
 
     async function confirmDeleteAllStudents() {
-      const total = (STATE.master.students || []).length;
+      const f = STATE.activeRegionFilter || {};
+      const hasRegionFilter = Boolean(f.level || f.kabupaten || f.kapanewon || f.schoolId);
+
+      let targetStudents = [...(STATE.master.students || [])];
+      if (hasRegionFilter) {
+        const matchingSchoolIds = new Set(
+          (STATE.master.schools || [])
+            .filter(s => {
+              if (f.level && detectSchoolLevel(s) !== f.level) return false;
+              if (f.kabupaten && String(s.Kabupaten || '').toLowerCase() !== f.kabupaten) return false;
+              if (f.kapanewon && String(s.Kapanewon || '').toLowerCase() !== f.kapanewon) return false;
+              if (f.schoolId && String(s.SchoolID) !== String(f.schoolId)) return false;
+              return true;
+            })
+            .map(s => String(s.SchoolID))
+        );
+        targetStudents = targetStudents.filter(st =>
+          f.schoolId ? String(st.SchoolID) === String(f.schoolId) : matchingSchoolIds.has(String(st.SchoolID))
+        );
+      }
+
+      const total = targetStudents.length;
       if (total === 0) {
         showToast('Tidak ada data siswa untuk dihapus.', 'warning');
         return;
       }
 
+      const scopeLabel = hasRegionFilter ? 'sesuai filter wilayah/sekolah aktif' : 'di seluruh sistem';
       const ok = await showConfirmDialog({
         title: 'Hapus Semua Data Siswa?',
-        message: `PERINGATAN: Seluruh data siswa berjumlah <strong>${total} siswa</strong> akan dihapus permanen dan tidak dapat dikembalikan!`
+        message: `PERINGATAN: Sebanyak <strong>${total} data siswa</strong> (${scopeLabel}) akan dihapus permanen dan tidak dapat dikembalikan!`
       });
       if (!ok) return;
 
-      let res = null;
-      try {
-        res = await callBackend('deleteAllStudents', [STATE.token], 'Menghapus seluruh data siswa...');
-      } catch (e) {
-        res = null;
+      // Jika tanpa filter wilayah, coba RPC massal terlebih dahulu
+      if (!hasRegionFilter) {
+        try {
+          const res = await callBackend('deleteAllStudents', [STATE.token], 'Menghapus seluruh data siswa...');
+          if (res && res.success) {
+            showToast(res.message || 'Seluruh data siswa berhasil dihapus.', 'success');
+            await refreshTeacherData();
+            return;
+          }
+        } catch (e) { /* Lanjut ke penghapusan batch */ }
       }
 
-      if (res && res.success) {
-        showToast(res.message || 'Seluruh data siswa berhasil dihapus.', 'success');
-        refreshTeacherData();
-        return;
-      }
-
-      showLoading('Menghapus seluruh (' + total + ') data siswa...');
+      showLoading(`Menghapus ${total} data siswa...`);
       let deletedCount = 0;
       try {
-        for (const st of [...STATE.master.students]) {
-          const r = await callBackend('deleteStudent', [STATE.token, st.StudentID], null);
-          if (r && r.success) deletedCount++;
+        const chunkSize = 10;
+        for (let i = 0; i < targetStudents.length; i += chunkSize) {
+          const chunk = targetStudents.slice(i, i + chunkSize);
+          const results = await Promise.all(
+            chunk.map(st => callBackend('deleteStudent', [STATE.token, st.StudentID], null).catch(() => null))
+          );
+          deletedCount += results.filter(r => r && r.success).length;
         }
       } finally {
         hideLoading();
       }
+
       showToast(`Berhasil menghapus ${deletedCount} data siswa.`, 'success');
-      refreshTeacherData();
+      await refreshTeacherData();
     }
 
     async function confirmDeleteCurrentExamReport() {
@@ -4616,6 +4629,9 @@
 
       tbody.innerHTML = STATE.master.exams.map(ex => {
         const clsNames = String(ex.ClassIDs || '').split(',').map(id => clsMap[id.trim()] || id).join(', ');
+        const isScorePublished = String(ex.ShowScore) === 'TRUE';
+        const isDiscPublished = String(ex.ShowDiscussion) === 'TRUE';
+
         return `
           <tr>
             <td>
@@ -4633,8 +4649,8 @@
             </td>
             <td><code style="font-weight:800; color:var(--primary-dark);">${escapeHtml(ex.Token || '-')}</code></td>
             <td style="font-size:12px;">
-              <div>KKM: <strong>${ex.KKM || 75}</strong></div>
-              <div>Nilai: ${String(ex.ShowScore) === 'TRUE' ? 'Tampil' : 'Sembunyi'}</div>
+              <div>Nilai: <span class="badge ${isScorePublished ? 'badge-green' : 'badge-gray'}">${isScorePublished ? 'Tampil' : 'Sembunyi'}</span></div>
+              <div style="margin-top:4px;">Pembahasan: <strong>${isDiscPublished ? 'Tampil' : 'Sembunyi'}</strong></div>
             </td>
             <td>${renderExamStatusBadge(ex.Status)}</td>
             <td>
