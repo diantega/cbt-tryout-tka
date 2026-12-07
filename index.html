@@ -1152,6 +1152,11 @@
               <div class="stat-icon"><i class="fa-solid fa-user-graduate"></i></div>
               <div class="stat-info"><h3 id="statStudents">0</h3><p>Total Siswa Terdaftar</p></div>
             </div>
+            <!-- CARD BARU: TOTAL ADMIN SEKOLAH (KHUSUS SUPER ADMIN) -->
+            <div id="statSchoolAdminsCard" class="stat-card hidden" data-super-admin-only="true">
+              <div class="stat-icon" style="background:var(--warning-light); color:var(--warning);"><i class="fa-solid fa-user-shield"></i></div>
+              <div class="stat-info"><h3 id="statSchoolAdmins">0</h3><p>Total Admin Sekolah</p></div>
+            </div>
             <div class="stat-card">
               <div class="stat-icon"><i class="fa-solid fa-chalkboard-user"></i></div>
               <div class="stat-info"><h3 id="statTeachers">0</h3><p>Total Guru Pengelola</p></div>
@@ -3196,11 +3201,16 @@
       const subjMap = {};
       STATE.master.subjects.forEach(s => { subjMap[s.SubjectID] = s.SubjectName; });
 
-      const list = STATE.master.teachers.filter(t =>
-        String(t.FullName).toLowerCase().includes(q) ||
-        String(t.NIP).toLowerCase().includes(q) ||
-        String(t.Username).toLowerCase().includes(q)
-      );
+      const roleNow = STATE.session ? String(STATE.session.Role || '').toUpperCase() : '';
+      const list = STATE.master.teachers.filter(t => {
+        const tRole = String(t.Role || '').toUpperCase();
+        if (roleNow === 'ADMIN_SEKOLAH' && (tRole === 'ADMIN_SEKOLAH' || tRole === 'SUPER_ADMIN')) {
+          return false;
+        }
+        return String(t.FullName).toLowerCase().includes(q) ||
+               String(t.NIP).toLowerCase().includes(q) ||
+               String(t.Username).toLowerCase().includes(q);
+      });
 
       const tbody = document.getElementById('teachersTableBody');
       if (list.length === 0) {
