@@ -891,6 +891,43 @@
     .token-switch-label.is-off {
       color: var(--danger);
     }
+
+    /* ================= OVERLAY ANTI-CURANG (FULLSCREEN & SPLIT SCREEN) ================= */
+    #antiCheatLockOverlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(8px);
+      z-index: 999999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      color: #fff;
+      text-align: center;
+    }
+    .anti-cheat-box {
+      background: #ffffff;
+      color: var(--text-main);
+      max-width: 460px;
+      width: 100%;
+      border-radius: 16px;
+      padding: 28px 24px;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+      border-top: 6px solid var(--danger);
+    }
+    .anti-cheat-icon {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      background: var(--danger-light);
+      color: var(--danger);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 30px;
+      margin: 0 auto 16px;
+    }
   </style>
 </head>
 <body>
@@ -2213,6 +2250,26 @@
     </div>
   </div>
 
+  <!-- OVERLAY BLOKIR ANTI-CURANG (MUNCUL SAAT KELUAR FULLSCREEN / SPLIT SCREEN) -->
+<div id="antiCheatLockOverlay" class="hidden">
+  <div class="anti-cheat-box">
+    <div class="anti-cheat-icon">
+      <i class="fa-solid fa-shield-halved"></i>
+    </div>
+    <h3 id="antiCheatLockTitle" style="font-size:18px; font-weight:800; color:var(--danger); margin-bottom:8px;">
+      PELANGGARAN KEAMANAN UJIAN TERDETEKSI!
+    </h3>
+    <p id="antiCheatLockMessage" style="font-size:13.5px; color:var(--text-muted); line-height:1.6; margin-bottom:16px;">
+      Anda terdeteksi keluar dari mode Layar Penuh (Full Screen) atau mengaktifkan Split Screen. Aktivitas ini telah dicatat ke server pengawas.
+    </p>
+    <div style="background:var(--warning-light); color:#92400e; padding:8px 12px; border-radius:8px; font-size:12px; font-weight:700; margin-bottom:18px;">
+      Total Pelanggaran Tercatat: <span id="antiCheatOverlayCount">0</span>x
+    </div>
+    <button type="button" class="btn btn-primary btn-block" style="padding:12px; font-size:14px;" onclick="resumeExamFullscreenMode()">
+      <i class="fa-solid fa-expand"></i> Kembali ke Mode Layar Penuh & Lanjutkan Ujian
+    </button>
+  </div>
+</div>
   <!-- =====================================================================
        5. KUMPULAN MODAL DIALOG (CRUD MASTER, EDITOR SOAL, UJIAN, RINCIAN)
        ===================================================================== -->
@@ -5094,6 +5151,14 @@
       const cheatBadge = document.getElementById('cheatWarningBadge');
       if (cheatBadge) cheatBadge.classList.add('hidden');
 
+      await requestExamFullscreen();
+      if (isSplitScreenDetected()) {
+        showAntiCheatLockScreen(
+          'SPLIT SCREEN TERDETEKSI!',
+          'Nonaktifkan fitur Split Screen di perangkat Anda terlebih dahulu sebelum mengerjakan soal.'
+        );
+      }
+      
       startExamCountdownTimer();
       renderCurrentExamQuestion();
       renderExamNavGrid();
@@ -5418,12 +5483,15 @@
     }
 
     async function executeSubmitStudentExam(isAutoTimeout) {
-      _cheatListenerActive = false;
+     _cheatListenerActive = false;
+      const lockOverlay = document.getElementById('antiCheatLockOverlay');
+      if (lockOverlay) lockOverlay.classList.add('hidden');
+      exitExamFullscreen();
       closeUniversalModal();
       if (STATE.examRunner.timerInterval) {
         clearInterval(STATE.examRunner.timerInterval);
       }
-
+      
       const res = await callBackend(
         'submitStudentExam',
         [STATE.token, STATE.examRunner.participantId, isAutoTimeout],
@@ -5457,13 +5525,87 @@
     let _cheatCount = 0;
     let _cheatListenerActive = false;
     let _lastCheatTimestamp = 0;
-
-    function handleExamCheatEvent(reason) {
+    let _initialScreenRatio = 0;
+    
+    // 1. Fungsi Meminta Mode Layar Penuh (Fullscreen API Cross-Browser)
+    function requestExamFullscreen() {
+      const elem = document.documentElement;
+      if (elem.requestFullscreen) {
+        return elem.requestFullscreen().catch(() => {});
+      } else if (elem.webkitRequestFullscreen) { /* Safari / iOS / Chrome lama */
+        return elem.webkitRequestFullscreen();
+      } else if (elem.msRequestFullscreen) { /* IE / Edge lama */
+        return elem.msRequestFullscreen();
+      }
+      return Promise.resolve();
+    }
+    
+    function exitExamFullscreen() {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        if (document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        } else if (document.webkitExitFullscreen) {
+          document.webkitExitFullscreen();
+        }
+      }
+    }
+    
+    function isCurrentlyFullscreen() {
+      return Boolean(
+        document.fullscreenElement ||
+        document.webkitFullscreenElement ||
+        document.mozFullScreenElement ||
+        document.msFullscreenElement
+      );
+    }
+    
+    // 2. Fungsi Mengecek Apakah Layar dalam Mode Split Screen / Floating Window
+    function isSplitScreenDetected() {
+      const screenW = window.screen.availWidth || window.screen.width;
+      const screenH = window.screen.availHeight || window.screen.height;
+      const winW = window.innerWidth;
+      const winH = window.innerHeight;
+    
+      const widthRatio = winW / screenW;
+      const heightRatio = winH / screenH;
+    
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      if (isMobile) {
+        return widthRatio < 0.88 || (heightRatio < 0.55);
+      }
+      return widthRatio < 0.85 || heightRatio < 0.82;
+    }
+    
+    // 3. Menampilkan & Menyembunyikan Layar Pengunci Pelanggaran
+    function showAntiCheatLockScreen(title, message) {
+      const overlay = document.getElementById('antiCheatLockOverlay');
+      if (!overlay) return;
+      document.getElementById('antiCheatLockTitle').textContent = title;
+      document.getElementById('antiCheatLockMessage').textContent = message;
+      document.getElementById('antiCheatOverlayCount').textContent = _cheatCount;
+      overlay.classList.remove('hidden');
+    }
+    
+    async function resumeExamFullscreenMode() {
+      if (isSplitScreenDetected()) {
+        showToast('Matikan mode Split Screen / perbesar jendela browser terlebih dahulu!', 'error');
+        return;
+      }
+      await requestExamFullscreen();
+      setTimeout(() => {
+        if (!isSplitScreenDetected()) {
+          document.getElementById('antiCheatLockOverlay').classList.add('hidden');
+        }
+      }, 300);
+    }
+    
+    // 4. Pencatat Pelanggaran Terpusat ke Server Monitoring
+    function handleExamCheatEvent(reason, customTitle = null, customMsg = null, forceLockOverlay = false) {
       if (!_cheatListenerActive || !STATE.examRunner.participantId) return;
       const now = Date.now();
       if (now - _lastCheatTimestamp < 1500) return;
       _lastCheatTimestamp = now;
-
+    
       _cheatCount++;
       const badge = document.getElementById('cheatWarningBadge');
       const countEl = document.getElementById('cheatBadgeCount');
@@ -5471,8 +5613,17 @@
         countEl.textContent = _cheatCount;
         badge.classList.remove('hidden');
       }
-      showToast(`PERINGATAN KECURANGAN (#${_cheatCount}): Anda terdeteksi ${reason.replace(/_/g, ' ')}! Aktivitas ini dicatat ke Admin.`, 'error');
-
+    
+      const cleanReason = reason.replace(/_/g, ' ');
+      showToast(`PERINGATAN KECURANGAN (#${_cheatCount}): Terdeteksi ${cleanReason}!`, 'error');
+    
+      if (forceLockOverlay) {
+        showAntiCheatLockScreen(
+          customTitle || 'PELANGGARAN KEAMANAN TERDETEKSI!',
+          customMsg || `Sistem mendeteksi aktivitas: ${cleanReason}. Ujian dikunci sementara hingga Anda kembali ke mode layar penuh.`
+        );
+      }
+    
       callBackend('recordCheatViolation', [STATE.token, {
         examId: STATE.examRunner.exam.ExamID,
         participantId: STATE.examRunner.participantId,
@@ -5480,16 +5631,76 @@
         count: _cheatCount
       }], null).catch(() => {});
     }
-
+    
+    // A. Listener Deteksi Pindah Tab / Minimize Browser
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && _cheatListenerActive) {
-        handleExamCheatEvent('PINDAH_TAB_ATAU_MINIMIZE');
+        handleExamCheatEvent(
+          'PINDAH_TAB_ATAU_MINIMIZE_BROWSER',
+          'TERDETEKSI PINDAH TAB / LAYAR!',
+          'Anda meninggalkan halaman ujian. Kembalilah ke layar penuh untuk melanjutkan ujian.',
+          true
+        );
       }
     });
-
+    
+    // B. Listener Deteksi Pindah Aplikasi / Klik di Luar Browser (Alt+Tab)
     window.addEventListener('blur', () => {
       if (_cheatListenerActive) {
-        handleExamCheatEvent('KELUAR_JENDELA_UJIAN');
+        handleExamCheatEvent(
+          'KELUAR_FOKUS_JENDELA_UJIAN',
+          'FOKUS LAYAR UJIAN TERGANGGU!',
+          'Anda terdeteksi membuka aplikasi lain atau berpindah jendela. Klik tombol di bawah untuk kembali.',
+          true
+        );
+      }
+    });
+    
+    // C. Listener Deteksi Keluar dari Mode Full Screen (Tekan ESC / Swipe Exit)
+    ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'].forEach(evt => {
+      document.addEventListener(evt, () => {
+        if (_cheatListenerActive && !isCurrentlyFullscreen()) {
+          handleExamCheatEvent(
+            'KELUAR_MODE_FULL_SCREEN',
+            'MODE LAYAR PENUH (FULL SCREEN) DINONAKTIFKAN!',
+            'Ujian wajib dikerjakan dalam mode Layar Penuh. Jangan menekan tombol ESC atau keluar dari tampilan layar penuh.',
+            true
+          );
+        }
+      });
+    });
+    
+    // D. Listener Deteksi Split Screen / Resize Jendela Layar
+    let _resizeCheckTimeout = null;
+    window.addEventListener('resize', () => {
+      if (!_cheatListenerActive) return;
+      clearTimeout(_resizeCheckTimeout);
+      _resizeCheckTimeout = setTimeout(() => {
+        if (isSplitScreenDetected()) {
+          handleExamCheatEvent(
+            'DETEKSI_SPLIT_SCREEN_LAYAR_TERBAGI',
+            'SPLIT SCREEN / LAYAR TERBAGI TERDETEKSI!',
+            'Perangkat Anda terdeteksi menggunakan mode Split Screen atau memperkecil layar. Kembalikan browser ke ukuran penuh 100%.',
+            true
+          );
+        }
+      }, 400);
+    });
+    
+    // E. Blokir Klik Kanan, Copy-Paste, dan Tombol Pintasan Curang (F12, Ctrl+C, Alt+Tab, dll.)
+    document.addEventListener('contextmenu', e => {
+      if (_cheatListenerActive) e.preventDefault();
+    });
+    
+    document.addEventListener('keydown', e => {
+      if (!_cheatListenerActive) return;
+      if (
+        e.key === 'F12' ||
+        (e.ctrlKey && e.shiftKey && ['I', 'J', 'C'].includes(e.key.toUpperCase())) ||
+        (e.ctrlKey && ['u', 's', 'p', 'c', 'v', 'a'].includes(e.key.toLowerCase()))
+      ) {
+        e.preventDefault();
+        showToast('Tombol pintasan keyboard dinonaktifkan selama ujian berlangsung.', 'warning');
       }
     });
 
