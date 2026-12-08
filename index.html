@@ -3148,7 +3148,7 @@
       };
     }
     
-    function updateDashboardRoleStats() {
+   function updateDashboardRoleStats() {
       const role = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
       const isSuper = (role === 'SUPER_ADMIN' || role === 'ADMIN');
       const userSchoolId = STATE.session ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim() : '';
@@ -3176,19 +3176,31 @@
         return matchingSchoolIds.has(sid);
       };
 
+      // Helper deteksi apakah akun adalah Admin Sekolah (baik dari kolom Role maupun pola username/nama)
+      const isSchoolAdminAccount = (acc) => {
+        const accRole = String(acc.Role || '').trim().toUpperCase();
+        const uname = String(acc.Username || '').trim().toLowerCase();
+        const fname = String(acc.FullName || '').trim().toLowerCase();
+        if (accRole === 'SUPER_ADMIN' || accRole === 'ADMIN') return false;
+        if (accRole === 'ADMIN_SEKOLAH' || accRole === 'SEKOLAH') return true;
+        return accRole === '' && (uname.startsWith('admin.') || fname.startsWith('admin '));
+      };
+
+      const isSuperAdminAccount = (acc) => {
+        const accRole = String(acc.Role || '').trim().toUpperCase();
+        return accRole === 'SUPER_ADMIN' || accRole === 'ADMIN';
+      };
+
       const allAccounts = STATE.master.teachers || [];
 
+      // 1. Hitung Total Admin Sekolah (Khusus SUPER_ADMIN / ADMIN)
       const adminCardEl = document.getElementById('statSchoolAdminsCard');
       const adminCountEl = document.getElementById('statSchoolAdmins');
       if (adminCardEl && adminCountEl) {
         if (isSuper) {
           adminCardEl.classList.remove('hidden');
 
-          const schoolAdminAccounts = allAccounts.filter(acc => {
-            const accRole = String(acc.Role || '').trim().toUpperCase();
-            return (accRole === 'ADMIN_SEKOLAH' || accRole === 'SEKOLAH') && isWithinScope(acc.SchoolID);
-          });
-
+          const schoolAdminAccounts = allAccounts.filter(acc => isSchoolAdminAccount(acc) && isWithinScope(acc.SchoolID));
           const activeSchoolsCount = matchingSchools.filter(s => s.IsActive !== false).length;
           adminCountEl.textContent = schoolAdminAccounts.length > 0 ? schoolAdminAccounts.length : activeSchoolsCount;
         } else {
@@ -3197,12 +3209,13 @@
         }
       }
 
+      // 2. Hitung Total Guru Pengelola (Murni Role GURU, tidak termasuk Admin Sekolah / Super Admin)
       const filteredGurus = allAccounts.filter(acc => {
-        const accRole = String(acc.Role || '').trim().toUpperCase();
-        const isGuru = accRole === 'GURU' || (accRole === '' && !String(acc.Username || '').toLowerCase().startsWith('admin.'));
-        return isGuru && isWithinScope(acc.SchoolID);
+        if (isSuperAdminAccount(acc) || isSchoolAdminAccount(acc)) return false;
+        return isWithinScope(acc.SchoolID);
       });
 
+      // 3. Hitung Statistik Siswa, Bank Soal, Butir Soal & Ujian Aktif dalam cakupan
       const filteredStudents = (STATE.master.students || []).filter(st => isWithinScope(st.SchoolID));
       const filteredBanks = (STATE.master.banks || []).filter(b => isSuper && !hasRegionFilter ? true : (!b.SchoolID || isWithinScope(b.SchoolID)));
       const filteredExams = (STATE.master.exams || []).filter(ex => isSuper && !hasRegionFilter ? true : (!ex.SchoolID || isWithinScope(ex.SchoolID)));
@@ -3217,6 +3230,8 @@
     
     async function refreshTeacherData() {
       const res = await callBackend('getTeacherDashboardBundle', [STATE.token], 'Memuat data sistem CBT...');
+     refreshTeacherData = async function() {
+      const res = await callBackend('getTeacherDashboardBundle', [STATE.token], 'Memuat data sistem CBT...');
       if (!res || !res.success) return;
 
       STATE.settings = res.settings || STATE.settings;
@@ -3228,21 +3243,21 @@
       STATE.master.banks = res.banks || [];
       STATE.master.exams = res.exams || [];
 
-      if (typeof applySchoolBranding === 'function') applySchoolBranding();
-      if (typeof applyRolePermissionsUI === 'function') applyRolePermissionsUI();
-      if (typeof populateRegionAndSchoolDropdowns === 'function') populateRegionAndSchoolDropdowns();
+      applySchoolBranding();
+      applyRolePermissionsUI();
+      populateRegionAndSchoolDropdowns();
       updateDashboardRoleStats();
 
-      if (typeof populateDropdownFilters === 'function') populateDropdownFilters();
-      if (typeof renderSchoolsTable === 'function') renderSchoolsTable();
-      if (typeof renderDashboardExamsTable === 'function') renderDashboardExamsTable();
-      if (typeof renderTeachersTable === 'function') renderTeachersTable();
-      if (typeof renderSubjectsTable === 'function') renderSubjectsTable();
-      if (typeof renderClassesTable === 'function') renderClassesTable();
-      if (typeof renderStudentsTable === 'function') renderStudentsTable();
-      if (typeof renderBanksTable === 'function') renderBanksTable();
-      if (typeof renderExamsTable === 'function') renderExamsTable();
-    }
+      populateDropdownFilters();
+      renderSchoolsTable();
+      renderDashboardExamsTable();
+      renderTeachersTable();
+      renderSubjectsTable();
+      renderClassesTable();
+      renderStudentsTable();
+      renderBanksTable();
+      renderExamsTable();
+    };
 
     function populateDropdownFilters() {
       const clsFilter = document.getElementById('filterStudentClass');
