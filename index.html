@@ -2049,15 +2049,16 @@
                   <tr>
                     <th>No</th>
                     <th>Jadwal Ujian & Mapel</th>
-                    <th>Kelas / Ruang</th>
+                    <th>Ruang</th>
                     <th>Tanggal & Waktu</th>
                     <th>Kehadiran (Terdaftar / Hadir / Absen)</th>
+                    <th style="min-width:240px;">Catatan Selama Pelaksanaan Ujian</th>
                     <th>Pengawas Ruang</th>
                     <th style="width:210px;">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="beritaAcaraTableBody">
-                  <tr><td colspan="7" style="text-align:center; padding:18px; color:var(--text-muted);">Belum ada data Berita Acara. Klik tombol <strong>"Tambah / Isi Berita Acara"</strong> untuk membuat baru.</td></tr>
+                  <tr><td colspan="8" style="text-align:center; padding:18px; color:var(--text-muted);">Belum ada data Berita Acara. Klik tombol <strong>"Tambah / Isi Berita Acara"</strong> untuk membuat baru.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -6684,7 +6685,7 @@
       const list = getBeritaAcaraList();
 
       if (list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:18px; color:var(--text-muted);">Belum ada data Berita Acara. Klik tombol <strong>"Tambah / Isi Berita Acara"</strong> untuk membuat baru.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:18px; color:var(--text-muted);">Belum ada data Berita Acara. Klik tombol <strong>"Tambah / Isi Berita Acara"</strong> untuk membuat baru.</td></tr>';
         return;
       }
 
@@ -6708,6 +6709,15 @@
             <span class="badge badge-green">Hadir: ${ba.TotalPresent}</span>
             <span class="badge badge-red">Absen: ${ba.TotalAbsent}</span>
           </td>
+          <td style="min-width:240px;">
+            <textarea
+              class="form-control"
+              rows="2"
+              style="font-size:12px; min-height:58px; padding:6px 8px;"
+              placeholder="Isi catatan selama ujian berlangsung..."
+              onchange="updateBeritaAcaraNoteInline('${ba.BeritaAcaraID}', this.value)"
+            >${escapeHtml(ba.IncidentNotes || '')}</textarea>
+          </td>
           <td>
             <div><strong>1.</strong> ${escapeHtml(ba.Proctor1Name || '-')}</div>
             ${ba.Proctor2Name ? `<div style="font-size:11.5px;"><strong>2.</strong> ${escapeHtml(ba.Proctor2Name)}</div>` : ''}
@@ -6725,6 +6735,16 @@
           </td>
         </tr>
       `).join('');
+    }
+
+    function updateBeritaAcaraNoteInline(baId, noteText) {
+      const list = getBeritaAcaraList();
+      const idx = list.findIndex(x => x.BeritaAcaraID === baId);
+      if (idx === -1) return;
+      list[idx].IncidentNotes = noteText.trim();
+      list[idx].UpdatedAt = new Date().toISOString();
+      saveBeritaAcaraList(list);
+      showToast('Catatan pelaksanaan ujian tersimpan.', 'success');
     }
 
     function openBeritaAcaraModal(baId = '') {
