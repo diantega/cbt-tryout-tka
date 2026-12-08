@@ -4882,6 +4882,35 @@
       return '<span class="badge badge-yellow">Draft</span>';
     }
 
+    function getLoggedInSchoolClassCode() {
+      if (!STATE.session) return '';
+      const username = String(STATE.session.Username || '').trim();
+      const role = String(STATE.session.Role || '').trim();
+      const schoolId = String(STATE.session.SchoolID || STATE.session.RefID || '').trim();
+
+      // 1. Ambil kode angka/NPSN dari username atau role (misal: admin.20400505 -> 20400505)
+      const matchUser = username.match(/(?:admin\.|sekolah\.)?(\d{6,12})/i) || role.match(/(?:admin\.|sekolah\.)?(\d{6,12})/i);
+      if (matchUser && matchUser[1]) {
+        return 'CLS-' + matchUser[1];
+      }
+
+      // 2. Jika tidak ada di username, cari NPSN dari data master sekolah berdasarkan SchoolID
+      if (schoolId && Array.isArray(STATE.master.schools)) {
+        const sch = STATE.master.schools.find(s => String(s.SchoolID) === schoolId);
+        if (sch && sch.NPSN) {
+          return 'CLS-' + String(sch.NPSN).trim();
+        }
+      }
+
+      // 3. Fallback jika SchoolID mengandung kode sekolah
+      const matchSchId = schoolId.match(/(\d{6,12})/);
+      if (matchSchId && matchSchId[1]) {
+        return 'CLS-' + matchSchId[1];
+      }
+
+      return '';
+    }
+    
     function renderExamsTable() {
       const tbody = document.getElementById('examsTableBody');
       if (STATE.master.exams.length === 0) {
@@ -4892,8 +4921,26 @@
       const clsMap = {};
       STATE.master.classes.forEach(c => { clsMap[c.ClassID] = c.ClassName; });
 
+      const schoolCodeMap = {};
+      (STATE.master.schools || []).forEach(s => {
+        if (s.SchoolID && s.NPSN) {
+          schoolCodeMap[String(s.SchoolID)] = 'CLS-' + String(s.NPSN).trim();
+        }
+      });
+
+      const defaultLoggedInCode = getLoggedInSchoolClassCode();
+
       tbody.innerHTML = STATE.master.exams.map(ex => {
-        const clsNames = String(ex.ClassIDs || '').split(',').map(id => clsMap[id.trim()] || id).join(', ');
+        const fallbackCode = (ex.SchoolID && schoolCodeMap[String(ex.SchoolID)]) || defaultLoggedInCode;
+        const rawIds = String(ex.ClassIDs || '').split(',').map(s => s.trim()).filter(Boolean);
+
+        const clsBadges = (rawIds.length > 0 ? rawIds : (fallbackCode ? [fallbackCode] : []))
+          .map(id => {
+            const label = /^CLS-/i.test(id) ? id.toUpperCase() : (clsMap[id] || id);
+            return `<span class="badge badge-blue" style="white-space:nowrap; margin:2px;">${escapeHtml(label)}</span>`;
+          })
+          .join(' ');
+
         const isScorePublished = String(ex.ShowScore) === 'TRUE';
         const isDiscPublished = String(ex.ShowDiscussion) === 'TRUE';
 
@@ -4903,7 +4950,7 @@
               <strong>${escapeHtml(ex.ExamTitle)}</strong>
               <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(ex.SubjectName)} • ${escapeHtml(ex.TeacherName)}</div>
             </td>
-            <td><span class="badge badge-blue">${escapeHtml(clsNames)}</span></td>
+            <td>${clsBadges || '<span class="badge badge-gray">-</span>'}</td>
             <td>
               <div>${escapeHtml(ex.ExamDate)}</div>
               <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(ex.StartTime)} - ${escapeHtml(ex.EndTime)} ${escapeHtml(STATE.settings.TIMEZONE || 'WIB')}</div>
@@ -4941,10 +4988,12 @@
       }
 
       const todayStr = new Date().toISOString().substring(0, 10);
+      const autoSchoolClassCode = getLoggedInSchoolClassCode();
+
       const ex = STATE.master.exams.find(x => x.ExamID === examId) || {
         ExamTitle: '',
         SubjectID: STATE.master.subjects[0] ? STATE.master.subjects[0].SubjectID : '',
-        ClassIDs: '',
+        ClassIDs: autoSchoolClassCode || '',
         TeacherID: STATE.session.RefID,
         ExamDate: todayStr,
         StartTime: '07:30',
@@ -4963,14 +5012,34 @@
         Status: 'Aktif'
       };
 
-      const selectedCls = String(ex.ClassIDs || '').split(',').map(s => s.trim());
-      const clsChecks = STATE.master.classes.map(c => `
+      const selectedCls = String(ex.ClassIDs || autoSchoolClassCode || '')
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      // Kumpulkan opsi kelas: utamakan kode otomatis sekolah (CLS-XXXXXXXX) + daftar kelas sekolah
+      const classOptionsMap = new Map();
+      if (autoSchoolClassCode) {
+        classOptionsMap.set(autoSchoolClassCode, autoSchoolClassCode);
+      }
+
+      const mySchoolId = STATE.session ? String(STATE.session.SchoolID || '').trim() : '';
+      STATE.master.classes
+        .filter(c => {
+          if (isSuperAdminRole() || !mySchoolId) return true;
+          return !c.SchoolID || String(c.SchoolID) === mySchoolId || String(c.ClassID).startsWith(autoSchoolClassCode);
+        })
+        .forEach(c => {
+          classOptionsMap.set(String(c.ClassID), String(c.ClassName));
+        });
+
+      const clsChecks = Array.from(classOptionsMap.entries()).map(([val, label]) => `
         <label style="display:inline-flex; align-items:center; gap:6px; margin-right:14px;">
-          <input type="checkbox" name="exClsChk" value="${c.ClassID}" ${selectedCls.includes(c.ClassID) ? 'checked' : ''}>
-          ${escapeHtml(c.ClassName)}
+          <input type="checkbox" name="exClsChk" value="${escapeHtml(val)}" ${selectedCls.includes(val) ? 'checked' : ''}>
+          <strong>${escapeHtml(label)}</strong>
         </label>
       `).join('');
-
+      
       const subjOpts = STATE.master.subjects.map(s =>
         `<option value="${s.SubjectID}" ${String(ex.SubjectID) === String(s.SubjectID) ? 'selected' : ''}>${escapeHtml(s.SubjectName)}</option>`
       ).join('');
@@ -5123,7 +5192,13 @@
     }
 
     async function submitExamModal(examId) {
-      const selectedClasses = Array.from(document.querySelectorAll('input[name="exClsChk"]:checked')).map(el => el.value);
+      let selectedClasses = Array.from(document.querySelectorAll('input[name="exClsChk"]:checked')).map(el => el.value);
+      const autoSchoolClassCode = getLoggedInSchoolClassCode();
+
+      if (selectedClasses.length === 0 && autoSchoolClassCode) {
+        selectedClasses = [autoSchoolClassCode];
+      }
+
       const selectedManualQs = Array.from(document.querySelectorAll('input[name="exManualQChk"]:checked')).map(el => el.value);
 
       const payload = {
