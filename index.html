@@ -3230,8 +3230,6 @@
     
     async function refreshTeacherData() {
       const res = await callBackend('getTeacherDashboardBundle', [STATE.token], 'Memuat data sistem CBT...');
-     refreshTeacherData = async function() {
-      const res = await callBackend('getTeacherDashboardBundle', [STATE.token], 'Memuat data sistem CBT...');
       if (!res || !res.success) return;
 
       STATE.settings = res.settings || STATE.settings;
