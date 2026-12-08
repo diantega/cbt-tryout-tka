@@ -3620,18 +3620,25 @@
     }
 
     async function confirmDeleteSubject(subjectId, name) {
+      if (!isSuperAdminRole()) {
+        showToast('Mata pelajaran hanya dapat dihapus oleh Super Admin', 'warning');
+        return;
+      }
+
       const ok = await showConfirmDialog({
         title: 'Hapus Mata Pelajaran?',
         message: `Mata pelajaran <strong>"${escapeHtml(name)}"</strong> akan dihapus dari daftar master.`
       });
       if (!ok) return;
+
       const res = await callBackend('deleteSubject', [STATE.token, subjectId], 'Menghapus mata pelajaran...');
-      if (res.success) {
+      if (res && res.success) {
         showToast(res.message, 'success');
         refreshTeacherData();
+      } else {
+        showToast((res && res.message) || 'Mata pelajaran hanya dapat dihapus oleh Super Admin', 'error');
       }
     }
-
     /* ================= CRUD 3: DATA KELAS ================= */
     function renderClassesTable() {
       const tbody = document.getElementById('classesTableBody');
