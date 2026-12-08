@@ -4956,7 +4956,7 @@
         RandomizeQuestions: 'TRUE',
         RandomizeOptions: 'TRUE',
         MaxAttempts: 1,
-        Token: Math.random().toString(36).substring(2, 8).toUpperCase(),
+        Token: '',
         ShowScore: 'TRUE',
         ShowDiscussion: 'FALSE',
         KKM: 75,
@@ -5037,8 +5037,16 @@
             <input type="number" id="mdlExCount" class="form-control" value="${ex.QuestionCount || 20}" min="1">
           </div>
           <div class="form-group">
-            <label>Token Ujian (Kosongkan jika tanpa token)</label>
-            <input type="text" id="mdlExToken" class="form-control" value="${escapeHtml(ex.Token || '')}">
+            <label>Token Ujian <span class="badge badge-gray">Dikendalikan Menu Rilis Token</span></label>
+            <input
+              type="text"
+              id="mdlExToken"
+              class="form-control"
+              value="${escapeHtml(ex.Token || '')}"
+              placeholder="Belum dirilis (atur di menu Rilis Token)"
+              readonly
+              style="background:#f1f5f9; color:#475569; font-weight:700; cursor:not-allowed;"
+            >
           </div>
           <div class="form-group">
             <label>Batas Maksimal Percobaan Siswa</label>
