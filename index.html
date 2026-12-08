@@ -1289,6 +1289,7 @@
                   <tr>
                     <th>NIP</th>
                     <th>Nama Lengkap</th>
+                    <th>Sekolah</th>
                     <th>Username</th>
                     <th>Mata Pelajaran Diampu</th>
                     <th>No. HP</th>
@@ -3184,9 +3185,16 @@
       };
     }
     
-   function updateDashboardRoleStats() {
-      const role = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
-      const isSuper = (role === 'SUPER_ADMIN' || role === 'ADMIN');
+   function isAdminAccount(acc) {
+      const accRole = String(acc.Role || '').trim().toUpperCase();
+      const uname = String(acc.Username || '').trim().toLowerCase();
+      const fname = String(acc.FullName || '').trim().toLowerCase();
+      return ['SUPER_ADMIN', 'ADMIN', 'ADMIN_SEKOLAH', 'SEKOLAH'].includes(accRole) ||
+             (accRole === '' && (uname.startsWith('admin.') || fname.startsWith('admin ')));
+    }
+
+    function updateDashboardRoleStats() {
+      const isSuper = isSuperAdminRole();
       const userSchoolId = STATE.session ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim() : '';
 
       const f = STATE.activeRegionFilter || { level: '', kabupaten: '', kapanewon: '', schoolId: '' };
@@ -3212,46 +3220,33 @@
         return matchingSchoolIds.has(sid);
       };
 
-      // Helper deteksi apakah akun adalah Admin Sekolah (baik dari kolom Role maupun pola username/nama)
-      const isSchoolAdminAccount = (acc) => {
-        const accRole = String(acc.Role || '').trim().toUpperCase();
-        const uname = String(acc.Username || '').trim().toLowerCase();
-        const fname = String(acc.FullName || '').trim().toLowerCase();
-        if (accRole === 'SUPER_ADMIN' || accRole === 'ADMIN') return false;
-        if (accRole === 'ADMIN_SEKOLAH' || accRole === 'SEKOLAH') return true;
-        return accRole === '' && (uname.startsWith('admin.') || fname.startsWith('admin '));
-      };
-
-      const isSuperAdminAccount = (acc) => {
-        const accRole = String(acc.Role || '').trim().toUpperCase();
-        return accRole === 'SUPER_ADMIN' || accRole === 'ADMIN';
-      };
-
       const allAccounts = STATE.master.teachers || [];
 
-      // 1. Hitung Total Admin Sekolah (Khusus SUPER_ADMIN / ADMIN)
+      // 1. Total Admin (sesuai data di menu Data Admin)
       const adminCardEl = document.getElementById('statSchoolAdminsCard');
       const adminCountEl = document.getElementById('statSchoolAdmins');
       if (adminCardEl && adminCountEl) {
         if (isSuper) {
           adminCardEl.classList.remove('hidden');
-
-          const schoolAdminAccounts = allAccounts.filter(acc => isSchoolAdminAccount(acc) && isWithinScope(acc.SchoolID));
-          const activeSchoolsCount = matchingSchools.filter(s => s.IsActive !== false).length;
-          adminCountEl.textContent = schoolAdminAccounts.length > 0 ? schoolAdminAccounts.length : activeSchoolsCount;
+          const filteredAdmins = allAccounts.filter(acc => {
+            if (!isAdminAccount(acc)) return false;
+            if (!hasRegionFilter) return true;
+            return !acc.SchoolID || isWithinScope(acc.SchoolID);
+          });
+          adminCountEl.textContent = filteredAdmins.length;
         } else {
           adminCardEl.classList.add('hidden');
           adminCountEl.textContent = '0';
         }
       }
 
-      // 2. Hitung Total Guru Pengelola (Murni Role GURU, tidak termasuk Admin Sekolah / Super Admin)
+      // 2. Total Guru Pengelola (sesuai data di menu Data Guru)
       const filteredGurus = allAccounts.filter(acc => {
-        if (isSuperAdminAccount(acc) || isSchoolAdminAccount(acc)) return false;
+        if (isAdminAccount(acc)) return false;
         return isWithinScope(acc.SchoolID);
       });
 
-      // 3. Hitung Statistik Siswa, Bank Soal, Butir Soal & Ujian Aktif dalam cakupan
+      // 3. Statistik Siswa, Bank Soal, Butir Soal & Ujian Aktif
       const filteredStudents = (STATE.master.students || []).filter(st => isWithinScope(st.SchoolID));
       const filteredBanks = (STATE.master.banks || []).filter(b => isSuper && !hasRegionFilter ? true : (!b.SchoolID || isWithinScope(b.SchoolID)));
       const filteredExams = (STATE.master.exams || []).filter(ex => isSuper && !hasRegionFilter ? true : (!ex.SchoolID || isWithinScope(ex.SchoolID)));
@@ -3386,32 +3381,58 @@
       const subjMap = {};
       STATE.master.subjects.forEach(s => { subjMap[s.SubjectID] = s.SubjectName; });
 
-     const roleNow = STATE.session ? String(STATE.session.Role || '').toUpperCase() : '';
+      const schoolMap = {};
+      (STATE.master.schools || []).forEach(s => { schoolMap[String(s.SchoolID)] = s.SchoolName; });
+
+      const isSuper = isSuperAdminRole();
       const mySchoolId = STATE.session ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim() : '';
+      const f = STATE.activeRegionFilter || { level: '', kabupaten: '', kapanewon: '', schoolId: '' };
+      const hasRegionFilter = isSuper && Boolean(f.level || f.kabupaten || f.kapanewon || f.schoolId);
+
+      const matchingSchoolIds = new Set(
+        (STATE.master.schools || [])
+          .filter(s => {
+            if (f.level && detectSchoolLevel(s) !== f.level) return false;
+            if (f.kabupaten && String(s.Kabupaten || '').toLowerCase() !== f.kabupaten) return false;
+            if (f.kapanewon && String(s.Kapanewon || '').toLowerCase() !== f.kapanewon) return false;
+            if (f.schoolId && String(s.SchoolID) !== String(f.schoolId)) return false;
+            return true;
+          })
+          .map(s => String(s.SchoolID))
+      );
 
       const list = STATE.master.teachers.filter(t => {
-        const tRole = String(t.Role || '').toUpperCase();
-        if (roleNow === 'ADMIN_SEKOLAH') {
-          if (tRole !== 'GURU' && tRole !== '') return false;
-          if (mySchoolId && String(t.SchoolID || '').trim() !== mySchoolId) return false;
+        if (isAdminAccount(t)) return false;
+
+        const sid = String(t.SchoolID || '').trim();
+        if (!isSuper) {
+          if (mySchoolId && sid !== mySchoolId) return false;
+        } else if (hasRegionFilter) {
+          if (f.schoolId && sid !== String(f.schoolId)) return false;
+          if (!f.schoolId && !matchingSchoolIds.has(sid)) return false;
         }
+
+        const schName = schoolMap[sid] || '';
         return String(t.FullName).toLowerCase().includes(q) ||
-               String(t.NIP).toLowerCase().includes(q) ||
-               String(t.Username).toLowerCase().includes(q);
+               String(t.NIP || '').toLowerCase().includes(q) ||
+               String(t.Username).toLowerCase().includes(q) ||
+               schName.toLowerCase().includes(q);
       });
 
       const tbody = document.getElementById('teachersTableBody');
       if (list.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:20px;">Belum ada data guru.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px;">Belum ada data guru.</td></tr>';
         return;
       }
 
       tbody.innerHTML = list.map(t => {
-        const sNames = String(t.SubjectIDs || '').split(',').map(id => subjMap[id.trim()] || id).join(', ');
+        const sNames = String(t.SubjectIDs || '').split(',').filter(Boolean).map(id => subjMap[id.trim()] || id).join(', ');
+        const schName = schoolMap[String(t.SchoolID || '').trim()] || '-';
         return `
           <tr>
             <td>${escapeHtml(t.NIP || '-')}</td>
             <td><strong>${escapeHtml(t.FullName)}</strong></td>
+            <td>${escapeHtml(schName)}</td>
             <td><span class="badge badge-blue">${escapeHtml(t.Username)}</span></td>
             <td>${escapeHtml(sNames || 'Semua Mapel')}</td>
             <td>${escapeHtml(t.Phone || '-')}</td>
@@ -3434,8 +3455,23 @@
         </label>
       `).join('');
 
+      const isSuper = isSuperAdminRole();
+      const defaultSchoolId = t.SchoolID || (STATE.activeRegionFilter && STATE.activeRegionFilter.schoolId) || '';
+      const schoolSelectHtml = isSuper ? `
+        <div class="form-group">
+          <label>Asal Sekolah Guru *</label>
+          <select id="mdlTchSchool" class="form-control" required>
+            <option value="">-- Pilih Sekolah Guru --</option>
+            ${(STATE.master.schools || []).map(s =>
+              `<option value="${s.SchoolID}" ${String(defaultSchoolId) === String(s.SchoolID) ? 'selected' : ''}>${escapeHtml(s.SchoolName)} (${escapeHtml(s.NPSN)})</option>`
+            ).join('')}
+          </select>
+        </div>
+      ` : '';
+
       const body = `
         <div class="form-grid">
+          ${schoolSelectHtml}
           <div class="form-group">
             <label>NIP (Opsional)</label>
             <input type="text" id="mdlTchNip" class="form-control" value="${escapeHtml(t.NIP || '')}">
@@ -3470,14 +3506,37 @@
     }
 
     async function submitTeacherModal(teacherId) {
+      const isSuper = isSuperAdminRole();
+      let schoolId = '';
+
+      if (isSuper) {
+        const schoolEl = document.getElementById('mdlTchSchool');
+        schoolId = schoolEl ? schoolEl.value.trim() : '';
+        if (!schoolId) {
+          showToast('Pilih sekolah guru terlebih dahulu.', 'warning');
+          return;
+        }
+      } else {
+        schoolId = STATE.session ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim() : '';
+      }
+
+      const fullName = document.getElementById('mdlTchName').value.trim();
+      const username = document.getElementById('mdlTchUser').value.trim();
+      if (!fullName || !username) {
+        showToast('Nama Lengkap dan Username Guru wajib diisi.', 'warning');
+        return;
+      }
+
       const checkedSubjs = Array.from(document.querySelectorAll('input[name="tchSubjChk"]:checked')).map(el => el.value);
       const payload = {
         TeacherID: teacherId,
         NIP: document.getElementById('mdlTchNip').value.trim(),
-        FullName: document.getElementById('mdlTchName').value.trim(),
-        Username: document.getElementById('mdlTchUser').value.trim(),
+        FullName: fullName,
+        Username: username,
         Password: document.getElementById('mdlTchPass').value.trim(),
         Phone: document.getElementById('mdlTchPhone').value.trim(),
+        Role: 'GURU',
+        SchoolID: schoolId,
         SubjectIDs: checkedSubjs.join(',')
       };
       const res = await callBackend('saveTeacher', [STATE.token, payload], 'Menyimpan data guru...');
@@ -7471,15 +7530,15 @@
     // Proteksi perpindahan tab untuk GURU, ADMIN_SEKOLAH, dan SUPER_ADMIN
     const _baseSwitchTab = switchTeacherTab;
     switchTeacherTab = function(tabId) {
-      const role = STATE.session ? String(STATE.session.Role || '').toUpperCase() : '';
-      const isSchoolRole = (role === 'ADMIN_SEKOLAH' || role === 'SEKOLAH');
+      const isSuper = isSuperAdminRole();
+      const isSchoolOnly = isOnlySchoolAdminRole();
 
-      if (['tabBanks', 'tabQuestions', 'tabWordImport'].includes(tabId) && isSchoolRole) {
-        showToast('Akses ditolak: Menu Manajemen Soal tidak tersedia untuk akun Sekolah.', 'warning');
+      if (['tabBanks', 'tabQuestions', 'tabWordImport'].includes(tabId) && isSchoolOnly) {
+        showToast('Akses ditolak: Menu Manajemen Soal tidak tersedia untuk akun Admin Sekolah.', 'warning');
         return;
       }
-      if (['tabSchools', 'tabBackupRestore'].includes(tabId) && !isSuperAdminRole()) {
-        showToast('Akses ditolak: Menu ini hanya tersedia untuk Super Admin Wilayah.', 'warning');
+      if (['tabSchools', 'tabAdmins', 'tabBackupRestore'].includes(tabId) && !isSuper) {
+        showToast('Akses ditolak: Menu ini hanya tersedia untuk Super Admin.', 'warning');
         return;
       }
       const adminOnlyTabs = ['tabSettings', 'tabTeachers', 'tabSubjects', 'tabClasses', 'tabStudents', 'tabExams', 'tabTokenRelease', 'tabResults', 'tabItemAnalysis', 'tabMonitoring', 'tabPrintAdmin'];
@@ -7499,6 +7558,8 @@
 
       if (tabId === 'tabDashboard') renderDashboardExamsTable();
       else if (tabId === 'tabSchools') renderSchoolsTable();
+      else if (tabId === 'tabAdmins') renderAdminsTable();
+      else if (tabId === 'tabTeachers') renderTeachersTable();
       else if (tabId === 'tabQuestions') loadFilteredQuestions();
       else if (tabId === 'tabMonitoring') loadMonitoringData();
       else if (tabId === 'tabTokenRelease') loadTokenReleaseDashboard();
@@ -7522,16 +7583,13 @@
       STATE.master.exams = res.exams || [];
 
       applySchoolBranding();
+      applyRolePermissionsUI();
       populateRegionAndSchoolDropdowns();
-
-      document.getElementById('statStudents').textContent = res.stats.totalStudents;
-      document.getElementById('statTeachers').textContent = res.stats.totalTeachers;
-      document.getElementById('statBanks').textContent = res.stats.totalBanks;
-      document.getElementById('statQuestions').textContent = res.stats.totalQuestions;
-      document.getElementById('statActiveExams').textContent = res.stats.activeExams;
+      updateDashboardRoleStats();
 
       populateDropdownFilters();
       renderSchoolsTable();
+      renderAdminsTable();
       renderDashboardExamsTable();
       renderTeachersTable();
       renderSubjectsTable();
@@ -7572,6 +7630,8 @@
 
       updateDashboardRoleStats();
       renderDashboardExamsTable();
+      renderAdminsTable();
+      renderTeachersTable();
     }
     
     function filterReportExamsDropdown() {
