@@ -1029,8 +1029,11 @@
         </button>
 
         <div class="nav-section-label">Data Master</div>
-        <button class="nav-btn" data-tab="tabTeachers" data-admin-only="true" onclick="switchTeacherTab('tabTeachers')">
-          <i class="fa-solid fa-chalkboard-user"></i> Data Guru & Admin
+        <button class="nav-btn hidden" data-tab="tabAdmins" data-super-admin-only="true" onclick="switchTeacherTab('tabAdmins')">
+          <i class="fa-solid fa-user-shield"></i> Data Admin
+        </button>
+        <button class="nav-btn hidden" data-tab="tabTeachers" data-school-admin-only="true" onclick="switchTeacherTab('tabTeachers')">
+          <i class="fa-solid fa-chalkboard-user"></i> Data Guru
         </button>
         <button class="nav-btn" data-tab="tabSubjects" data-admin-only="true" onclick="switchTeacherTab('tabSubjects')">
           <i class="fa-solid fa-book"></i> Mata Pelajaran
@@ -1298,6 +1301,39 @@
           </div>
         </section>
 
+        <!-- ==================== TAB 3A: DATA ADMIN (KHUSUS SUPER ADMIN) ==================== -->
+        <section id="tabAdmins" class="teacher-tab hidden">
+          <div class="page-header">
+            <div class="page-title">
+              <h1>Manajemen Data Admin Sekolah</h1>
+              <p>Kelola akun Administrator / Proktor Sekolah dan Super Admin Wilayah.</p>
+            </div>
+            <button class="btn btn-primary" onclick="openAdminModal()">
+              <i class="fa-solid fa-user-plus"></i> Tambah Admin
+            </button>
+          </div>
+          <div class="card">
+            <div class="toolbar-filter">
+              <input type="text" id="searchAdminInput" class="form-control" placeholder="Cari nama, username, atau sekolah..." oninput="renderAdminsTable()">
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Nama Lengkap</th>
+                    <th>Username</th>
+                    <th>Role Akun</th>
+                    <th>Asal Sekolah</th>
+                    <th>No. HP</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="adminsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+        
         <!-- ==================== TAB 4: DATA MATA PELAJARAN ==================== -->
         <section id="tabSubjects" class="teacher-tab hidden">
           <div class="page-header">
@@ -7562,6 +7598,210 @@
         filteredExams.map(ex => `<option value="${ex.ExamID}">${escapeHtml(ex.ExamTitle)} (${escapeHtml(ex.SubjectName)} - ${escapeHtml(ex.ExamDate)})</option>`).join('');
     }
 
+    /* ================= PEMISAHAN ROLE DATA ADMIN & DATA GURU ================= */
+    function isOnlySchoolAdminRole() {
+      const r = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
+      return r === 'ADMIN_SEKOLAH' || r === 'SEKOLAH';
+    }
+
+    // 1. Atur Visibilitas Menu Sidebar & Tombol Berdasarkan Role
+    applyRolePermissionsUI = function() {
+      const role = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
+      const isSuper = isSuperAdminRole();
+      const isAdmin = isSchoolAdminRole();
+      const isSchoolOnly = isOnlySchoolAdminRole();
+
+      document.querySelectorAll('[data-super-admin-only="true"]').forEach(el => {
+        el.classList.toggle('hidden', !isSuper);
+      });
+      document.querySelectorAll('[data-school-admin-only="true"]').forEach(el => {
+        el.classList.toggle('hidden', !isSchoolOnly);
+      });
+      document.querySelectorAll('[data-admin-only="true"]').forEach(el => {
+        el.classList.toggle('hidden', !isAdmin);
+      });
+      document.querySelectorAll('[data-hide-for-school="true"]').forEach(el => {
+        el.classList.toggle('hidden', isSchoolOnly);
+      });
+
+      const regionCard = document.getElementById('superAdminRegionFilterCard');
+      if (regionCard) regionCard.classList.toggle('hidden', !isSuper);
+    };
+
+    // 2. Validasi Akses Perpindahan Tab
+    switchTeacherTab = function(tabId) {
+      const isSuper = isSuperAdminRole();
+      const isSchoolOnly = isOnlySchoolAdminRole();
+
+      if (['tabBanks', 'tabQuestions', 'tabWordImport'].includes(tabId) && isSchoolOnly) {
+        showToast('Akses ditolak: Menu Manajemen Soal tidak tersedia untuk akun Admin Sekolah.', 'warning');
+        return;
+      }
+      if (['tabSchools', 'tabAdmins', 'tabBackupRestore'].includes(tabId) && !isSuper) {
+        showToast('Akses ditolak: Menu ini hanya tersedia untuk Super Admin.', 'warning');
+        return;
+      }
+      if (tabId === 'tabTeachers' && !isSchoolOnly) {
+        showToast('Akses ditolak: Menu Data Guru hanya aktif untuk akun Admin Sekolah.', 'warning');
+        return;
+      }
+      const adminOnlyTabs = ['tabSettings', 'tabSubjects', 'tabClasses', 'tabStudents', 'tabExams', 'tabTokenRelease', 'tabResults', 'tabItemAnalysis', 'tabMonitoring', 'tabPrintAdmin'];
+      if (adminOnlyTabs.includes(tabId) && !isSchoolAdminRole()) {
+        showToast('Akses ditolak: Menu ini hanya tersedia untuk Admin Sekolah / Super Admin.', 'warning');
+        return;
+      }
+
+      document.querySelectorAll('.teacher-tab').forEach(sec => sec.classList.add('hidden'));
+      const target = document.getElementById(tabId);
+      if (target) target.classList.remove('hidden');
+
+      document.querySelectorAll('.sidebar-nav .nav-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+      });
+      document.getElementById('teacherSidebar').classList.remove('open');
+
+      if (tabId === 'tabDashboard') renderDashboardExamsTable();
+      else if (tabId === 'tabSchools') renderSchoolsTable();
+      else if (tabId === 'tabAdmins') renderAdminsTable();
+      else if (tabId === 'tabTeachers') renderTeachersTable();
+      else if (tabId === 'tabQuestions') loadFilteredQuestions();
+      else if (tabId === 'tabMonitoring') loadMonitoringData();
+      else if (tabId === 'tabTokenRelease') loadTokenReleaseDashboard();
+      else if (tabId === 'tabPrintAdmin') renderBeritaAcaraTable();
+      else if (tabId === 'tabBackupRestore') initBackupRestorePanel();
+    };
+
+    // 3. Render Tabel Data Admin (Khusus Super Admin)
+    function renderAdminsTable() {
+      const tbody = document.getElementById('adminsTableBody');
+      if (!tbody) return;
+
+      const q = (document.getElementById('searchAdminInput')?.value || '').toLowerCase();
+      const schoolMap = {};
+      (STATE.master.schools || []).forEach(s => {
+        schoolMap[String(s.SchoolID)] = s.SchoolName;
+      });
+
+      const list = (STATE.master.teachers || []).filter(t => {
+        const tRole = String(t.Role || '').trim().toUpperCase();
+        const uname = String(t.Username || '').trim().toLowerCase();
+        const fname = String(t.FullName || '').trim().toLowerCase();
+        const isAdminAcc = ['SUPER_ADMIN', 'ADMIN', 'ADMIN_SEKOLAH', 'SEKOLAH'].includes(tRole) ||
+                           (tRole === '' && (uname.startsWith('admin.') || fname.startsWith('admin ')));
+        if (!isAdminAcc) return false;
+
+        const schName = schoolMap[String(t.SchoolID)] || '';
+        return fname.includes(q) || uname.includes(q) || schName.toLowerCase().includes(q);
+      });
+
+      if (list.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:20px;">Belum ada data admin sekolah.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = list.map(a => {
+        const aRole = String(a.Role || 'ADMIN_SEKOLAH').toUpperCase();
+        const isSuperAcc = (aRole === 'SUPER_ADMIN' || aRole === 'ADMIN');
+        const schName = isSuperAcc ? 'Semua Sekolah (Wilayah)' : (schoolMap[String(a.SchoolID)] || '-');
+        const roleBadge = isSuperAcc
+          ? '<span class="badge badge-red">Super Admin</span>'
+          : '<span class="badge badge-yellow">Admin Sekolah</span>';
+
+        return `
+          <tr>
+            <td><strong>${escapeHtml(a.FullName)}</strong></td>
+            <td><span class="badge badge-blue">${escapeHtml(a.Username)}</span></td>
+            <td>${roleBadge}</td>
+            <td>${escapeHtml(schName)}</td>
+            <td>${escapeHtml(a.Phone || '-')}</td>
+            <td>
+              <button class="btn btn-outline btn-sm" onclick="openAdminModal('${a.TeacherID}')" title="Edit Admin"><i class="fa-solid fa-pen"></i></button>
+              <button class="btn btn-danger btn-sm" onclick="confirmDeleteTeacher('${a.TeacherID}', '${escapeHtml(a.FullName)}')" title="Hapus Admin"><i class="fa-solid fa-trash"></i></button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // 4. Modal Tambah / Edit Data Admin
+    function openAdminModal(adminId = '') {
+      const a = (STATE.master.teachers || []).find(x => x.TeacherID === adminId) || {};
+      const curRole = String(a.Role || 'ADMIN_SEKOLAH').toUpperCase();
+      const schoolOpts = '<option value="">-- Pilih Sekolah --</option>' +
+        (STATE.master.schools || []).map(s =>
+          `<option value="${s.SchoolID}" ${String(a.SchoolID) === String(s.SchoolID) ? 'selected' : ''}>${escapeHtml(s.SchoolName)} (${escapeHtml(s.NPSN)})</option>`
+        ).join('');
+
+      const body = `
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Nama Lengkap Admin *</label>
+            <input type="text" id="mdlAdmName" class="form-control" value="${escapeHtml(a.FullName || '')}" placeholder="Contoh: Admin SD N 1 Pandak" required>
+          </div>
+          <div class="form-group">
+            <label>Role Akun *</label>
+            <select id="mdlAdmRole" class="form-control">
+              <option value="ADMIN_SEKOLAH" ${curRole !== 'SUPER_ADMIN' && curRole !== 'ADMIN' ? 'selected' : ''}>Admin Sekolah (Proktor)</option>
+              <option value="SUPER_ADMIN" ${curRole === 'SUPER_ADMIN' || curRole === 'ADMIN' ? 'selected' : ''}>Super Admin Wilayah</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Asal Sekolah (Wajib untuk Admin Sekolah)</label>
+            <select id="mdlAdmSchool" class="form-control">${schoolOpts}</select>
+          </div>
+          <div class="form-group">
+            <label>Nomor HP / WhatsApp</label>
+            <input type="text" id="mdlAdmPhone" class="form-control" value="${escapeHtml(a.Phone || '')}">
+          </div>
+          <div class="form-group">
+            <label>Username Login *</label>
+            <input type="text" id="mdlAdmUser" class="form-control" value="${escapeHtml(a.Username || '')}" placeholder="Contoh: admin.20400505" required>
+          </div>
+          <div class="form-group">
+            <label>Password ${adminId ? '(Kosongkan jika tidak diubah)' : '*'}</label>
+            <input type="password" id="mdlAdmPass" class="form-control" placeholder="${adminId ? 'Biarkan kosong jika tetap' : 'Masukkan password'}">
+          </div>
+        </div>
+      `;
+      const footer = `
+        <button class="btn btn-outline" onclick="closeUniversalModal()">Batal</button>
+        <button class="btn btn-primary" onclick="submitAdminModal('${adminId}')"><i class="fa-solid fa-check"></i> Simpan Admin</button>
+      `;
+      openUniversalModal(adminId ? 'Edit Data Admin' : 'Tambah Admin Baru', body, footer);
+    }
+
+    async function submitAdminModal(adminId) {
+      const roleVal = document.getElementById('mdlAdmRole').value;
+      const schoolVal = document.getElementById('mdlAdmSchool').value;
+
+      if (roleVal === 'ADMIN_SEKOLAH' && !schoolVal) {
+        showToast('Pilih asal sekolah untuk akun Admin Sekolah.', 'warning');
+        return;
+      }
+
+      const payload = {
+        TeacherID: adminId,
+        NIP: '',
+        FullName: document.getElementById('mdlAdmName').value.trim(),
+        Username: document.getElementById('mdlAdmUser').value.trim(),
+        Password: document.getElementById('mdlAdmPass').value.trim(),
+        Phone: document.getElementById('mdlAdmPhone').value.trim(),
+        Role: roleVal,
+        SchoolID: roleVal === 'ADMIN_SEKOLAH' ? schoolVal : '',
+        SubjectIDs: ''
+      };
+
+      const res = await callBackend('saveTeacher', [STATE.token, payload], 'Menyimpan data admin...');
+      if (res && res.success) {
+        showToast(res.message || 'Data admin berhasil disimpan.', 'success');
+        closeUniversalModal();
+        await refreshTeacherData();
+        renderAdminsTable();
+      } else {
+        showToast((res && res.message) || 'Gagal menyimpan data admin.', 'error');
+      }
+    }
+    
     /* ================= CRUD MANAJEMEN SEKOLAH (SD / SMP) ================= */
     function renderSchoolsTable() {
       const tbody = document.getElementById('schoolsTableBody');
