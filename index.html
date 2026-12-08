@@ -3078,11 +3078,149 @@
     }
 
     /* ================= MUAT DATA DASHBOARD & MASTER GURU ================= */
+    if (typeof detectSchoolLevel !== 'function') {
+      window.detectSchoolLevel = function(school) {
+        if (!school) return '';
+        const explicit = String(school.Jenjang || school.Level || '').trim().toUpperCase();
+        if (explicit) return explicit;
+        const name = String(school.SchoolName || school.NamaSekolah || '').toUpperCase();
+        if (/\b(SD|SDN|SDS|MI|MIN|MIS)\b/.test(name)) return 'SD';
+        if (/\b(SMP|SMPN|SMPS|MTS|MTSN|MTSS)\b/.test(name)) return 'SMP';
+        return '';
+      };
+    }
+
+    if (typeof applyRolePermissionsUI !== 'function') {
+      window.applyRolePermissionsUI = function() {
+        const role = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
+        const isSuper = (role === 'SUPER_ADMIN' || role === 'ADMIN');
+        document.querySelectorAll('[data-super-admin-only="true"]').forEach(el => {
+          el.classList.toggle('hidden', !isSuper);
+        });
+      };
+    }
+
+    if (typeof populateRegionAndSchoolDropdowns !== 'function') {
+      window.populateRegionAndSchoolDropdowns = function() {
+        const schools = STATE.master.schools || [];
+        const kabSelect = document.getElementById('globalFilterKabupaten');
+        const kapSelect = document.getElementById('globalFilterKapanewon');
+        const schSelect = document.getElementById('globalFilterSchool');
+        if (!kabSelect && !kapSelect && !schSelect) return;
+
+        const levelVal = (document.getElementById('globalFilterLevel')?.value || '').toUpperCase();
+        const kabVal = (kabSelect?.value || '').toLowerCase();
+        const kapVal = (kapSelect?.value || '').toLowerCase();
+
+        if (kabSelect) {
+          const prevKab = kabSelect.value;
+          const kabs = [...new Set(schools.map(s => String(s.Kabupaten || '').trim()).filter(Boolean))].sort();
+          kabSelect.innerHTML = '<option value="">Semua Kabupaten</option>' +
+            kabs.map(k => `<option value="${k}">${k}</option>`).join('');
+          if (kabs.includes(prevKab)) kabSelect.value = prevKab;
+        }
+
+        if (kapSelect) {
+          const prevKap = kapSelect.value;
+          const kaps = [...new Set(
+            schools
+              .filter(s => !kabVal || String(s.Kabupaten || '').toLowerCase() === kabVal)
+              .map(s => String(s.Kapanewon || '').trim())
+              .filter(Boolean)
+          )].sort();
+          kapSelect.innerHTML = '<option value="">Semua Kapanewon</option>' +
+            kaps.map(k => `<option value="${k}">${k}</option>`).join('');
+          if (kaps.includes(prevKap)) kapSelect.value = prevKap;
+        }
+
+        if (schSelect) {
+          const prevSch = schSelect.value;
+          const filteredSch = schools.filter(s => {
+            if (levelVal && detectSchoolLevel(s) !== levelVal) return false;
+            if (kabVal && String(s.Kabupaten || '').toLowerCase() !== kabVal) return false;
+            if (kapVal && String(s.Kapanewon || '').toLowerCase() !== kapVal) return false;
+            return true;
+          });
+          schSelect.innerHTML = '<option value="">Semua Sekolah</option>' +
+            filteredSch.map(s => `<option value="${s.SchoolID}">${s.SchoolName || s.NamaSekolah}</option>`).join('');
+          if (filteredSch.some(s => String(s.SchoolID) === String(prevSch))) schSelect.value = prevSch;
+        }
+      };
+    }
+    
+    function updateDashboardRoleStats() {
+      const role = STATE.session ? String(STATE.session.Role || '').trim().toUpperCase() : '';
+      const isSuper = (role === 'SUPER_ADMIN' || role === 'ADMIN');
+      const userSchoolId = STATE.session ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim() : '';
+
+      const f = STATE.activeRegionFilter || { level: '', kabupaten: '', kapanewon: '', schoolId: '' };
+      const hasRegionFilter = isSuper && Boolean(f.level || f.kabupaten || f.kapanewon || f.schoolId);
+
+      const matchingSchools = (STATE.master.schools || []).filter(s => {
+        if (!isSuper) return userSchoolId ? String(s.SchoolID) === userSchoolId : true;
+        if (f.level && detectSchoolLevel(s) !== f.level) return false;
+        if (f.kabupaten && String(s.Kabupaten || '').toLowerCase() !== f.kabupaten) return false;
+        if (f.kapanewon && String(s.Kapanewon || '').toLowerCase() !== f.kapanewon) return false;
+        if (f.schoolId && String(s.SchoolID) !== String(f.schoolId)) return false;
+        return true;
+      });
+      const matchingSchoolIds = new Set(matchingSchools.map(s => String(s.SchoolID)));
+
+      const isWithinScope = (itemSchoolId) => {
+        const sid = String(itemSchoolId || '').trim();
+        if (!isSuper) {
+          return userSchoolId ? sid === userSchoolId : true;
+        }
+        if (!hasRegionFilter) return true;
+        if (f.schoolId) return sid === String(f.schoolId);
+        return matchingSchoolIds.has(sid);
+      };
+
+      const allAccounts = STATE.master.teachers || [];
+
+      const adminCardEl = document.getElementById('statSchoolAdminsCard');
+      const adminCountEl = document.getElementById('statSchoolAdmins');
+      if (adminCardEl && adminCountEl) {
+        if (isSuper) {
+          adminCardEl.classList.remove('hidden');
+
+          const schoolAdminAccounts = allAccounts.filter(acc => {
+            const accRole = String(acc.Role || '').trim().toUpperCase();
+            return (accRole === 'ADMIN_SEKOLAH' || accRole === 'SEKOLAH') && isWithinScope(acc.SchoolID);
+          });
+
+          const activeSchoolsCount = matchingSchools.filter(s => s.IsActive !== false).length;
+          adminCountEl.textContent = schoolAdminAccounts.length > 0 ? schoolAdminAccounts.length : activeSchoolsCount;
+        } else {
+          adminCardEl.classList.add('hidden');
+          adminCountEl.textContent = '0';
+        }
+      }
+
+      const filteredGurus = allAccounts.filter(acc => {
+        const accRole = String(acc.Role || '').trim().toUpperCase();
+        const isGuru = accRole === 'GURU' || (accRole === '' && !String(acc.Username || '').toLowerCase().startsWith('admin.'));
+        return isGuru && isWithinScope(acc.SchoolID);
+      });
+
+      const filteredStudents = (STATE.master.students || []).filter(st => isWithinScope(st.SchoolID));
+      const filteredBanks = (STATE.master.banks || []).filter(b => isSuper && !hasRegionFilter ? true : (!b.SchoolID || isWithinScope(b.SchoolID)));
+      const filteredExams = (STATE.master.exams || []).filter(ex => isSuper && !hasRegionFilter ? true : (!ex.SchoolID || isWithinScope(ex.SchoolID)));
+      const totalFilteredQuestions = filteredBanks.reduce((sum, b) => sum + (Number(b.QuestionCount) || 0), 0);
+
+      if (document.getElementById('statStudents')) document.getElementById('statStudents').textContent = filteredStudents.length;
+      if (document.getElementById('statTeachers')) document.getElementById('statTeachers').textContent = filteredGurus.length;
+      if (document.getElementById('statBanks')) document.getElementById('statBanks').textContent = filteredBanks.length;
+      if (document.getElementById('statQuestions')) document.getElementById('statQuestions').textContent = totalFilteredQuestions;
+      if (document.getElementById('statActiveExams')) document.getElementById('statActiveExams').textContent = filteredExams.filter(e => e.Status === 'Aktif').length;
+    }
+    
     async function refreshTeacherData() {
       const res = await callBackend('getTeacherDashboardBundle', [STATE.token], 'Memuat data sistem CBT...');
       if (!res || !res.success) return;
 
       STATE.settings = res.settings || STATE.settings;
+      STATE.master.schools = res.schools || [];
       STATE.master.teachers = res.teachers || [];
       STATE.master.students = res.students || [];
       STATE.master.classes = res.classes || [];
@@ -3090,22 +3228,20 @@
       STATE.master.banks = res.banks || [];
       STATE.master.exams = res.exams || [];
 
-      applySchoolBranding();
+      if (typeof applySchoolBranding === 'function') applySchoolBranding();
+      if (typeof applyRolePermissionsUI === 'function') applyRolePermissionsUI();
+      if (typeof populateRegionAndSchoolDropdowns === 'function') populateRegionAndSchoolDropdowns();
+      updateDashboardRoleStats();
 
-      document.getElementById('statStudents').textContent = res.stats.totalStudents;
-      document.getElementById('statTeachers').textContent = res.stats.totalTeachers;
-      document.getElementById('statBanks').textContent = res.stats.totalBanks;
-      document.getElementById('statQuestions').textContent = res.stats.totalQuestions;
-      document.getElementById('statActiveExams').textContent = res.stats.activeExams;
-
-      populateDropdownFilters();
-      renderDashboardExamsTable();
-      renderTeachersTable();
-      renderSubjectsTable();
-      renderClassesTable();
-      renderStudentsTable();
-      renderBanksTable();
-      renderExamsTable();
+      if (typeof populateDropdownFilters === 'function') populateDropdownFilters();
+      if (typeof renderSchoolsTable === 'function') renderSchoolsTable();
+      if (typeof renderDashboardExamsTable === 'function') renderDashboardExamsTable();
+      if (typeof renderTeachersTable === 'function') renderTeachersTable();
+      if (typeof renderSubjectsTable === 'function') renderSubjectsTable();
+      if (typeof renderClassesTable === 'function') renderClassesTable();
+      if (typeof renderStudentsTable === 'function') renderStudentsTable();
+      if (typeof renderBanksTable === 'function') renderBanksTable();
+      if (typeof renderExamsTable === 'function') renderExamsTable();
     }
 
     function populateDropdownFilters() {
@@ -3201,11 +3337,14 @@
       const subjMap = {};
       STATE.master.subjects.forEach(s => { subjMap[s.SubjectID] = s.SubjectName; });
 
-      const roleNow = STATE.session ? String(STATE.session.Role || '').toUpperCase() : '';
+     const roleNow = STATE.session ? String(STATE.session.Role || '').toUpperCase() : '';
+      const mySchoolId = STATE.session ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim() : '';
+
       const list = STATE.master.teachers.filter(t => {
         const tRole = String(t.Role || '').toUpperCase();
-        if (roleNow === 'ADMIN_SEKOLAH' && (tRole === 'ADMIN_SEKOLAH' || tRole === 'SUPER_ADMIN')) {
-          return false;
+        if (roleNow === 'ADMIN_SEKOLAH') {
+          if (tRole !== 'GURU' && tRole !== '') return false;
+          if (mySchoolId && String(t.SchoolID || '').trim() !== mySchoolId) return false;
         }
         return String(t.FullName).toLowerCase().includes(q) ||
                String(t.NIP).toLowerCase().includes(q) ||
@@ -7382,48 +7521,10 @@
 
       STATE.activeRegionFilter = { level, kabupaten: kab, kapanewon: kap, schoolId: schId };
 
-      const matchingSchoolIds = new Set(
-        (STATE.master.schools || [])
-          .filter(s => {
-            if (level && detectSchoolLevel(s) !== level) return false;
-            if (kab && String(s.Kabupaten || '').toLowerCase() !== kab) return false;
-            if (kap && String(s.Kapanewon || '').toLowerCase() !== kap) return false;
-            if (schId && String(s.SchoolID) !== String(schId)) return false;
-            return true;
-          })
-          .map(s => String(s.SchoolID))
-      );
-
-      const hasFilter = Boolean(level || kab || kap || schId);
-
-      const filteredStudents = hasFilter
-        ? STATE.master.students.filter(x => matchingSchoolIds.has(String(x.SchoolID)))
-        : STATE.master.students;
-
-      const filteredTeachers = hasFilter
-        ? STATE.master.teachers.filter(x => matchingSchoolIds.has(String(x.SchoolID)))
-        : STATE.master.teachers;
-
-      const filteredBanks = hasFilter
-        ? STATE.master.banks.filter(x => schId ? String(x.SchoolID || '') === String(schId) : (!x.SchoolID || matchingSchoolIds.has(String(x.SchoolID))))
-        : STATE.master.banks;
-
-      const filteredExams = hasFilter
-        ? STATE.master.exams.filter(x => schId ? String(x.SchoolID || '') === String(schId) : (!x.SchoolID || matchingSchoolIds.has(String(x.SchoolID))))
-        : STATE.master.exams;
-
-      const totalFilteredQuestions = filteredBanks.reduce((sum, b) => sum + (Number(b.QuestionCount) || 0), 0);
-
-      document.getElementById('statStudents').textContent = filteredStudents.length;
-      document.getElementById('statTeachers').textContent = filteredTeachers.length;
-      document.getElementById('statBanks').textContent = filteredBanks.length;
-      document.getElementById('statQuestions').textContent = totalFilteredQuestions;
-      document.getElementById('statActiveExams').textContent = filteredExams.filter(e => e.Status === 'Aktif').length;
-
-      // Perbarui tabel Daftar Ujian Terbaru mengikuti filter aktif
+      updateDashboardRoleStats();
       renderDashboardExamsTable();
     }
-
+    
     function filterReportExamsDropdown() {
       const level = (document.getElementById('reportFilterLevel')?.value || '').toUpperCase();
       const kap = (document.getElementById('reportFilterKapanewon')?.value || '').toLowerCase();
