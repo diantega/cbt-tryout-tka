@@ -2364,7 +2364,11 @@
         participantId: '',
         exam: null,
         questions: [],
-        answers: {}, // { QuestionID: { answer: ..., isDoubt: bool } }
+        answers: {}, 
+        batchQueue: {}, 
+        batchTimer: null,
+        batchIntervalMs: 3500, 
+        isFlushingBatch: false, 
         currentIndex: 0,
         remainingSeconds: 0,
         timerInterval: null
@@ -2564,7 +2568,7 @@
         }
 
         // 3. Tentukan target RPC PostgreSQL (khusus ujian siswa diarahkan ke cbt_student_exam_rpc)
-        const studentExamActions = ['startOrResumeExam', 'saveStudentAnswer', 'submitStudentExam'];
+        const studentExamActions = ['startOrResumeExam', 'saveStudentAnswer', 'saveStudentAnswersBatch', 'submitStudentExam'];
         const targetRpc = studentExamActions.includes(funcName) ? 'cbt_student_exam_rpc' : 'cbt_api';
 
         const { data, error } = await supabaseClient.rpc(targetRpc, {
@@ -2996,6 +3000,7 @@
 
     async function handleLogout() {
       _cheatListenerActive = false;
+      stopBatchAutoSaveLoop();
       if (STATE.examRunner.timerInterval) {
         clearInterval(STATE.examRunner.timerInterval);
       }
@@ -5677,10 +5682,13 @@
         return;
       }
 
+      stopBatchAutoSaveLoop();
       STATE.examRunner.participantId = res.participantId;
       STATE.examRunner.exam = res.exam;
       STATE.examRunner.questions = res.questions || [];
       STATE.examRunner.answers = res.savedAnswers || {};
+      STATE.examRunner.batchQueue = {};
+      STATE.examRunner.isFlushingBatch = false;
       STATE.examRunner.currentIndex = 0;
       STATE.examRunner.remainingSeconds = res.remainingSeconds;
 
@@ -5958,37 +5966,140 @@
       triggerAutoSaveAnswer(q.QuestionID);
     }
 
-    const _autoSaveTimers = {};
-    function triggerAutoSaveAnswer(questionId) {
-      const indicator = document.getElementById('autoSaveIndicator');
-      indicator.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan jawaban...';
+    function startBatchAutoSaveLoop() {
+      if (STATE.examRunner.batchTimer) return;
+      STATE.examRunner.batchTimer = setInterval(() => {
+        flushBatchAnswers(false);
+      }, STATE.examRunner.batchIntervalMs || 3500);
+    }
 
-      if (_autoSaveTimers[questionId]) {
-        clearTimeout(_autoSaveTimers[questionId]);
+    function stopBatchAutoSaveLoop() {
+      if (STATE.examRunner.batchTimer) {
+        clearInterval(STATE.examRunner.batchTimer);
+        STATE.examRunner.batchTimer = null;
+      }
+    }
+
+    function updateBatchSaveIndicator(status, pendingCount = 0) {
+      const indicator = document.getElementById('autoSaveIndicator');
+      if (!indicator) return;
+
+      if (status === 'QUEUED') {
+        indicator.innerHTML = `<i class="fa-solid fa-clock-rotate-left"></i> Antrean simpan (${pendingCount} soal)...`;
+      } else if (status === 'SAVING') {
+        indicator.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan batch (${pendingCount} soal)...`;
+      } else if (status === 'SAVED') {
+        indicator.innerHTML = `<i class="fa-solid fa-cloud-check"></i> Jawaban Tersimpan Otomatis`;
+      } else if (status === 'ERROR') {
+        indicator.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Koneksi lambat, antrean (${pendingCount}) akan dikirim ulang`;
+      }
+    }
+
+    function triggerAutoSaveAnswer(questionId) {
+      if (!STATE.examRunner.participantId || !questionId) return;
+
+      const entry = STATE.examRunner.answers[questionId] || { answer: null, isDoubt: false };
+
+      STATE.examRunner.batchQueue[questionId] = {
+        questionId: questionId,
+        answer: entry.answer,
+        isDoubt: Boolean(entry.isDoubt),
+        updatedAt: Date.now()
+      };
+
+      const pendingCount = Object.keys(STATE.examRunner.batchQueue).length;
+      updateBatchSaveIndicator('QUEUED', pendingCount);
+      
+      startBatchAutoSaveLoop();
+    }
+
+    async function flushBatchAnswers(forceImmediate = false) {
+      const queue = STATE.examRunner.batchQueue || {};
+      const queuedIds = Object.keys(queue);
+
+      if (queuedIds.length === 0) {
+        if (!forceImmediate) stopBatchAutoSaveLoop();
+        return { success: true, flushed: 0 };
       }
 
-      _autoSaveTimers[questionId] = setTimeout(async () => {
-        const entry = STATE.examRunner.answers[questionId] || { answer: null, isDoubt: false };
-        try {
-          const res = await callBackend('saveStudentAnswer', [STATE.token, {
-            participantId: STATE.examRunner.participantId,
-            questionId: questionId,
-            answer: entry.answer,
-            isDoubt: entry.isDoubt
-          }], null);
+      if (STATE.examRunner.isFlushingBatch) {
+        if (!forceImmediate) return { success: false, reason: 'BUSY' };
+        // Tunggu siklus flush aktif selesai jika dipaksa (misal sebelum submit ujian)
+        await new Promise(resolve => setTimeout(resolve, 350));
+        return flushBatchAnswers(true);
+      }
 
-          if (res && res.success) {
-            if (typeof res.remainingSeconds === 'number') {
-              STATE.examRunner.remainingSeconds = res.remainingSeconds;
-            }
-            indicator.innerHTML = '<i class="fa-solid fa-cloud-check"></i> Jawaban Tersimpan Otomatis';
-          } else if (res && res.code === 'TIME_EXPIRED') {
-            handleAutoTimeoutSubmit();
+      STATE.examRunner.isFlushingBatch = true;
+
+      const batchAnswers = queuedIds.map(qId => ({
+        questionId: queue[qId].questionId,
+        answer: queue[qId].answer,
+        isDoubt: queue[qId].isDoubt
+      }));
+      const snapshotTimestamps = {};
+      queuedIds.forEach(qId => {
+        snapshotTimestamps[qId] = queue[qId].updatedAt;
+        delete STATE.examRunner.batchQueue[qId];
+      });
+
+      updateBatchSaveIndicator('SAVING', batchAnswers.length);
+
+      try {
+        let res = await callBackend('saveStudentAnswersBatch', [STATE.token, {
+          participantId: STATE.examRunner.participantId,
+          batchAnswers: batchAnswers
+        }], null);
+
+        if (!res || (res.success === false && /unknown|tidak dikenali|action/i.test(String(res.message || '')))) {
+          for (const item of batchAnswers) {
+            res = await callBackend('saveStudentAnswer', [STATE.token, {
+              participantId: STATE.examRunner.participantId,
+              questionId: item.questionId,
+              answer: item.answer,
+              isDoubt: item.isDoubt
+            }], null);
+            if (!res || !res.success) break;
           }
-        } catch (e) {
-          indicator.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Koneksi lambat, tersimpan di memori lokal';
         }
-      }, 450);
+
+        if (res && res.success) {
+          if (typeof res.remainingSeconds === 'number') {
+            STATE.examRunner.remainingSeconds = res.remainingSeconds;
+          }
+          const remainingQueue = Object.keys(STATE.examRunner.batchQueue).length;
+          if (remainingQueue === 0) {
+            updateBatchSaveIndicator('SAVED', 0);
+            stopBatchAutoSaveLoop();
+          } else {
+            updateBatchSaveIndicator('QUEUED', remainingQueue);
+          }
+          return { success: true, flushed: batchAnswers.length };
+        } else if (res && res.code === 'TIME_EXPIRED') {
+          stopBatchAutoSaveLoop();
+          handleAutoTimeoutSubmit();
+          return { success: false, code: 'TIME_EXPIRED' };
+        } else {
+          throw new Error((res && res.message) || 'Gagal menyimpan batch jawaban');
+        }
+      } catch (err) {
+        batchAnswers.forEach(item => {
+          const existing = STATE.examRunner.batchQueue[item.questionId];
+          if (!existing || existing.updatedAt <= snapshotTimestamps[item.questionId]) {
+            STATE.examRunner.batchQueue[item.questionId] = {
+              questionId: item.questionId,
+              answer: item.answer,
+              isDoubt: item.isDoubt,
+              updatedAt: snapshotTimestamps[item.questionId]
+            };
+          }
+        });
+        const retryCount = Object.keys(STATE.examRunner.batchQueue).length;
+        updateBatchSaveIndicator('ERROR', retryCount);
+        startBatchAutoSaveLoop();
+        return { success: false, error: err };
+      } finally {
+        STATE.examRunner.isFlushingBatch = false;
+      }
     }
 
     function confirmFinishExam() {
@@ -6027,7 +6138,7 @@
     }
 
     async function executeSubmitStudentExam(isAutoTimeout) {
-     _cheatListenerActive = false;
+      _cheatListenerActive = false;
       const lockOverlay = document.getElementById('antiCheatLockOverlay');
       if (lockOverlay) lockOverlay.classList.add('hidden');
       exitExamFullscreen();
@@ -6035,7 +6146,14 @@
       if (STATE.examRunner.timerInterval) {
         clearInterval(STATE.examRunner.timerInterval);
       }
-      
+
+      // Pastikan seluruh sisa antrean batchAnswers terkirim sebelum submit ujian
+      stopBatchAutoSaveLoop();
+      if (Object.keys(STATE.examRunner.batchQueue || {}).length > 0) {
+        showLoading('Menyinkronkan sisa jawaban terakhir ke server...');
+        await flushBatchAnswers(true);
+      }
+
       const res = await callBackend(
         'submitStudentExam',
         [STATE.token, STATE.examRunner.participantId, isAutoTimeout],
@@ -6054,6 +6172,13 @@
         loadStudentDashboard();
       }
     }
+
+    // Flush antrean segera jika siswa berpindah tab atau menutup halaman
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && STATE.examRunner.participantId && Object.keys(STATE.examRunner.batchQueue || {}).length > 0) {
+        flushBatchAnswers(false);
+      }
+    });
 
     /* =====================================================================
        MODUL TAMBAHAN: MATHJAX, KECURANGAN PINDAH TAB, MONITORING, CETAK, & PREVIEW REALTIME
