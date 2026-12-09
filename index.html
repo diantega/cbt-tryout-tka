@@ -2563,8 +2563,11 @@
           }
         }
 
-        // 3. Panggil fungsi RPC PostgreSQL: cbt_api(p_action, p_args)
-        const { data, error } = await supabaseClient.rpc('cbt_api', {
+        // 3. Tentukan target RPC PostgreSQL (khusus ujian siswa diarahkan ke cbt_student_exam_rpc)
+        const studentExamActions = ['startOrResumeExam', 'saveStudentAnswer', 'submitStudentExam'];
+        const targetRpc = studentExamActions.includes(funcName) ? 'cbt_student_exam_rpc' : 'cbt_api';
+
+        const { data, error } = await supabaseClient.rpc(targetRpc, {
           p_action: funcName,
           p_args: clonedArgs
         });
@@ -2573,7 +2576,7 @@
           throw new Error(error.message || 'Gagal terhubung ke server Supabase.');
         }
 
-        // Normalisasi balasan: kadang RPC mengembalikan string JSON atau array berisi 1 objek
+        // 4. Normalisasi balasan dari RPC (cbt_api maupun cbt_student_exam_rpc)
         let result = data;
         if (typeof result === 'string') {
           try { result = JSON.parse(result); } catch (e) { /* biarkan apa adanya */ }
@@ -2581,11 +2584,11 @@
         if (Array.isArray(result) && result.length === 1 && typeof result[0] === 'object') {
           result = result[0];
         }
-        if (result && typeof result === 'object' && result.cbt_api && typeof result.cbt_api === 'object') {
-          result = result.cbt_api;
+        if (result && typeof result === 'object' && result[targetRpc] && typeof result[targetRpc] === 'object') {
+          result = result[targetRpc];
         }
         if (result === null || result === undefined) {
-          throw new Error('Server tidak mengembalikan data untuk aksi "' + funcName + '". Pastikan fungsi SQL cbt_api sudah dibuat dan mengembalikan JSON.');
+          throw new Error('Server tidak mengembalikan data untuk aksi "' + funcName + '". Pastikan fungsi SQL ' + targetRpc + ' sudah dibuat dan mengembalikan JSON.');
         }
         return result;
       } catch (err) {
