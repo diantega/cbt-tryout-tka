@@ -3277,6 +3277,7 @@
       if (document.getElementById('statBanks')) document.getElementById('statBanks').textContent = activeBanks.length;
       if (document.getElementById('statQuestions')) document.getElementById('statQuestions').textContent = totalFilteredQuestions;
       if (document.getElementById('statActiveExams')) document.getElementById('statActiveExams').textContent = filteredExams.filter(e => e.Status === 'Aktif').length;
+    }
     
     async function refreshTeacherData() {
       const res = await callBackend('getTeacherDashboardBundle', [STATE.token], 'Memuat data sistem CBT...');
@@ -3288,7 +3289,9 @@
       STATE.master.students = res.students || [];
       STATE.master.classes = res.classes || [];
       STATE.master.subjects = res.subjects || [];
-      STATE.master.banks = res.banks || [];
+      STATE.master.banks = (res.banks || []).filter(b =>
+        !(b.IsDeleted === true || String(b.IsDeleted).toUpperCase() === 'TRUE' || b.DeletedAt || b.deleted_at)
+      );
       STATE.master.exams = res.exams || [];
 
       applySchoolBranding();
