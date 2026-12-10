@@ -3288,9 +3288,7 @@
       STATE.master.students = res.students || [];
       STATE.master.classes = res.classes || [];
       STATE.master.subjects = res.subjects || [];
-      STATE.master.banks = res.banks || [] .filter(b => 
-        !(b.IsDeleted === true || String(b.IsDeleted).toUpperCase() === 'TRUE' || b.DeletedAt || b.deleted_at)
-      );
+      STATE.master.banks = res.banks || [];
       STATE.master.exams = res.exams || [];
 
       applySchoolBranding();
