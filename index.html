@@ -3257,16 +3257,26 @@
 
       // 3. Statistik Siswa, Bank Soal, Butir Soal & Ujian Aktif
       const filteredStudents = (STATE.master.students || []).filter(st => isWithinScope(st.SchoolID));
-      const filteredBanks = (STATE.master.banks || []).filter(b => isSuper && !hasRegionFilter ? true : (!b.SchoolID || isWithinScope(b.SchoolID)));
+      const activeBanks = (STATE.master.banks || []).filter(b => {
+        if (b.IsDeleted === true || String(b.IsDeleted).toUpperCase() === 'TRUE' || b.DeletedAt || b.deleted_at) {
+          return false;
+        }
+        if (isSuper) {
+          return !hasRegionFilter ? true : (!b.SchoolID || isWithinScope(b.SchoolID));
+        }
+        const qCount = Number(b.QuestionCount) || 0;
+        if (b.SchoolID) return isWithinScope(b.SchoolID);
+        return qCount > 0;
+      });
+
       const filteredExams = (STATE.master.exams || []).filter(ex => isSuper && !hasRegionFilter ? true : (!ex.SchoolID || isWithinScope(ex.SchoolID)));
-      const totalFilteredQuestions = filteredBanks.reduce((sum, b) => sum + (Number(b.QuestionCount) || 0), 0);
+      const totalFilteredQuestions = activeBanks.reduce((sum, b) => sum + (Number(b.QuestionCount) || 0), 0);
 
       if (document.getElementById('statStudents')) document.getElementById('statStudents').textContent = filteredStudents.length;
       if (document.getElementById('statTeachers')) document.getElementById('statTeachers').textContent = filteredGurus.length;
-      if (document.getElementById('statBanks')) document.getElementById('statBanks').textContent = filteredBanks.length;
+      if (document.getElementById('statBanks')) document.getElementById('statBanks').textContent = activeBanks.length;
       if (document.getElementById('statQuestions')) document.getElementById('statQuestions').textContent = totalFilteredQuestions;
       if (document.getElementById('statActiveExams')) document.getElementById('statActiveExams').textContent = filteredExams.filter(e => e.Status === 'Aktif').length;
-    }
     
     async function refreshTeacherData() {
       const res = await callBackend('getTeacherDashboardBundle', [STATE.token], 'Memuat data sistem CBT...');
@@ -3278,7 +3288,9 @@
       STATE.master.students = res.students || [];
       STATE.master.classes = res.classes || [];
       STATE.master.subjects = res.subjects || [];
-      STATE.master.banks = res.banks || [];
+      STATE.master.banks = res.banks || [] .filter(b => 
+        !(b.IsDeleted === true || String(b.IsDeleted).toUpperCase() === 'TRUE' || b.DeletedAt || b.deleted_at)
+      );
       STATE.master.exams = res.exams || [];
 
       applySchoolBranding();
