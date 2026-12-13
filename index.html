@@ -1387,6 +1387,14 @@
               <h1>Data Kelas & Rombongan Belajar</h1>
               <p>Kelola daftar kelas peserta ujian.</p>
             </div>
+            <div style="display:flex; flex-wrap:wrap; gap:10px;">
+              <button type="button" class="btn btn-outline" onclick="downloadClassExcelTemplate()">
+                <i class="fa-solid fa-download"></i> Template Excel Kelas
+              </button>
+              <label class="btn btn-success" style="cursor:pointer;">
+                <i class="fa-solid fa-file-excel"></i> Impor Excel Kelas
+                <input type="file" id="excelClassInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleImportClassExcel(event)">
+              </label>
             <button class="btn btn-primary" onclick="openClassModal()">
               <i class="fa-solid fa-plus"></i> Tambah Kelas
             </button>
@@ -3938,6 +3946,145 @@
         } catch (err) {
           hideLoading();
           showToast('Gagal membaca file Excel mata pelajaran: ' + err.message, 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    /* =====================================================================
+       TEMPLATE & IMPOR EXCEL DATA KELAS (SESUAI ISIAN MODAL TAMBAH KELAS)
+       ===================================================================== */
+    function downloadClassExcelTemplate() {
+      const isSuper = isSuperAdminRole();
+      const defaultSchool = (STATE.master.schools && STATE.master.schools[0]) ? STATE.master.schools[0] : {};
+
+      const sampleData = [
+        isSuper ? {
+          NPSN_Sekolah: defaultSchool.NPSN || '20400505',
+          Nama_Kelas: 'Kelas I',
+          Tingkat_Kelas: 1
+        } : {
+          Nama_Kelas: 'Kelas I',
+          Tingkat_Kelas: 1
+        },
+        isSuper ? {
+          NPSN_Sekolah: defaultSchool.NPSN || '20400505',
+          Nama_Kelas: 'Kelas II',
+          Tingkat_Kelas: 2
+        } : {
+          Nama_Kelas: 'Kelas II',
+          Tingkat_Kelas: 2
+        },
+        isSuper ? {
+          NPSN_Sekolah: defaultSchool.NPSN || '20400505',
+          Nama_Kelas: 'Kelas III',
+          Tingkat_Kelas: 3
+        } : {
+          Nama_Kelas: 'Kelas III',
+          Tingkat_Kelas: 3
+        }
+      ];
+
+      const ws = XLSX.utils.json_to_sheet(sampleData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Template_Kelas');
+      XLSX.writeFile(wb, 'Template_Impor_Kelas_CBT.xlsx');
+    }
+
+    function handleImportClassExcel(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const jsonRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+          event.target.value = '';
+
+          if (!jsonRows || jsonRows.length === 0) {
+            showToast('File Excel kelas kosong atau format tidak sesuai.', 'error');
+            return;
+          }
+
+          const isSuper = isSuperAdminRole();
+          const defaultSchoolId = STATE.session
+            ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim()
+            : '';
+
+          // Pemetaan NPSN/Nama Sekolah ke SchoolID (khusus Super Admin)
+          const schoolLookup = {};
+          (STATE.master.schools || []).forEach(sc => {
+            if (sc.NPSN) schoolLookup[String(sc.NPSN).trim().toLowerCase()] = sc.SchoolID;
+            if (sc.SchoolName) schoolLookup[String(sc.SchoolName).trim().toLowerCase()] = sc.SchoolID;
+            if (sc.SchoolID) schoolLookup[String(sc.SchoolID).trim().toLowerCase()] = sc.SchoolID;
+          });
+
+          const validPayloads = [];
+          let skippedCount = 0;
+
+          jsonRows.forEach(row => {
+            const className = String(row.Nama_Kelas || row['Nama Kelas'] || row.ClassName || '').trim();
+            if (!className) {
+              skippedCount++;
+              return;
+            }
+
+            // Ekstrak angka tingkat kelas (misal "1" atau "Tingkat Kelas 1" -> "1")
+            const rawGrade = String(row.Tingkat_Kelas || row['Tingkat Kelas'] || row.GradeLevel || '1').trim();
+            const gradeMatch = rawGrade.match(/\d+/);
+            const gradeLevel = gradeMatch ? gradeMatch[0] : '1';
+
+            let schoolId = defaultSchoolId;
+            if (isSuper) {
+              const schKey = String(row.NPSN_Sekolah || row.Sekolah || row.SchoolID || '').trim().toLowerCase();
+              schoolId = schoolLookup[schKey] || (STATE.activeRegionFilter && STATE.activeRegionFilter.schoolId) || '';
+              if (!schoolId) {
+                skippedCount++;
+                return;
+              }
+            }
+
+            validPayloads.push({
+              ClassID: '',
+              ClassName: className,
+              GradeLevel: gradeLevel,
+              SchoolID: schoolId
+            });
+          });
+
+          if (validPayloads.length === 0) {
+            showToast('Tidak ada data kelas yang valid untuk diimpor. Periksa kolom Nama_Kelas (dan NPSN_Sekolah jika Super Admin).', 'error');
+            return;
+          }
+
+          showLoading(`Mengimpor ${validPayloads.length} data kelas...`);
+          let successCount = 0;
+          try {
+            const chunkSize = 5;
+            for (let i = 0; i < validPayloads.length; i += chunkSize) {
+              const chunk = validPayloads.slice(i, i + chunkSize);
+              const results = await Promise.all(
+                chunk.map(payload => callBackend('saveClass', [STATE.token, payload], null).catch(() => null))
+              );
+              successCount += results.filter(r => r && r.success).length;
+            }
+          } finally {
+            hideLoading();
+          }
+
+          if (successCount > 0) {
+            const infoSkip = skippedCount > 0 ? ` (${skippedCount} baris dilewati karena tidak lengkap)` : '';
+            showToast(`Berhasil mengimpor ${successCount} data kelas${infoSkip}.`, 'success');
+            refreshTeacherData();
+          } else {
+            showToast('Gagal mengimpor data kelas. Silakan periksa kembali format file Excel.', 'error');
+          }
+        } catch (err) {
+          hideLoading();
+          showToast('Gagal membaca file Excel kelas: ' + err.message, 'error');
         }
       };
       reader.readAsArrayBuffer(file);
