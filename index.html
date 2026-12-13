@@ -1381,8 +1381,8 @@
         </section>
 
         <!-- ==================== TAB 5: DATA KELAS ==================== -->
-        <section id="tabClasses" class="teacher-tab hidden">
-          <div class="page-header">
+        <section id="tabClasses" class="teacher-tab hidden" style="display: block !important; width: 100% !important;">
+          <div class="page-header" style="width: 100% !important; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
             <div class="page-title">
               <h1>Data Kelas & Rombongan Belajar</h1>
               <p>Kelola daftar kelas peserta ujian.</p>
@@ -1395,19 +1395,20 @@
                 <i class="fa-solid fa-file-excel"></i> Impor Excel Kelas
                 <input type="file" id="excelClassInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleImportClassExcel(event)">
               </label>
-            <button class="btn btn-primary" onclick="openClassModal()">
-              <i class="fa-solid fa-plus"></i> Tambah Kelas
-            </button>
+              <button type="button" class="btn btn-primary" onclick="openClassModal()">
+                <i class="fa-solid fa-plus"></i> Tambah Kelas
+              </button>
+            </div>
           </div>
-          <div class="card">
-            <div class="table-responsive">
-              <table class="data-table">
+          <div class="card" style="display: block !important; width: 100% !important; max-width: none !important; flex: 1 1 100% !important; box-sizing: border-box;">
+            <div class="table-responsive" style="display: block !important; width: 100% !important;">
+              <table class="data-table" style="width: 100% !important; min-width: 100% !important; table-layout: fixed;">
                 <thead>
                   <tr>
-                    <th>Nama Kelas</th>
-                    <th>Tingkat Kelas</th>
-                    <th>Jumlah Siswa</th>
-                    <th>Aksi</th>
+                    <th style="width: 28%;">Nama Kelas</th>
+                    <th style="width: 28%;">Tingkat Kelas</th>
+                    <th style="width: 28%;">Jumlah Siswa</th>
+                    <th style="width: 16%;">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="classesTableBody"></tbody>
