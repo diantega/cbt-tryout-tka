@@ -1931,6 +1931,9 @@
               <button class="btn btn-danger hidden" data-super-admin-only="true" onclick="confirmForceCloseAllInExam()">
                   <i class="fa-solid fa-octagon-exclamation"></i> Force Close Semua Peserta Aktif
               </button>
+              <button class="btn btn-warning hidden" data-super-admin-only="true" onclick="confirmResetLoginAllInMonitoring()">
+                <i class="fa-solid fa-unlock-keyhole"></i> Reset Login Semua Peserta
+              </button>
               <button class="btn btn-primary" onclick="loadMonitoringData()">
                 <i class="fa-solid fa-arrows-rotate"></i> Muat Ulang Monitoring
               </button>
@@ -6676,6 +6679,92 @@
       document.getElementById('examRunnerView').classList.add('hidden');
       document.getElementById('studentDashboardView').classList.remove('hidden');
       loadStudentDashboard();
+    }
+
+    /* --- EKSEKUSI RESET LOGIN MASSAL OLEH SUPER ADMIN DI MENU MONITORING --- */
+    async function confirmResetLoginAllInMonitoring() {
+      if (!isSuperAdminRole()) {
+        showToast('Akses ditolak: Fitur Reset Login Massal hanya dapat dilakukan oleh Super Admin.', 'error');
+        return;
+      }
+
+      const monitoringList = window._monitoringCache || [];
+      if (monitoringList.length === 0) {
+        showToast('Tidak ada data peserta pada tampilan monitoring saat ini.', 'warning');
+        return;
+      }
+
+      // Filter peserta yang status loginnya aktif/terkunci (atau semua peserta unik jika ingin dibuka semua)
+      const lockedStudentsMap = new Map();
+      monitoringList.forEach(m => {
+        if (m.IsLoggedIn && m.StudentID) {
+          lockedStudentsMap.set(String(m.StudentID), m);
+        }
+      });
+
+      const targetStudents = Array.from(lockedStudentsMap.values());
+      if (targetStudents.length === 0) {
+        showToast('Semua peserta pada daftar monitoring saat ini sudah berstatus Offline / tidak terkunci.', 'info');
+        return;
+      }
+
+      const examSelect = document.getElementById('monitoringExamSelect');
+      const examId = examSelect ? examSelect.value : '';
+      const scopeText = examId
+        ? `pada ujian <strong>"${escapeHtml(examSelect.options[examSelect.selectedIndex].text)}"</strong>`
+        : 'pada <strong>semua ujian yang tampil</strong>';
+
+      const ok = await showConfirmDialog({
+        title: 'Reset Login Semua Peserta?',
+        message: `Sebanyak <strong>${targetStudents.length} peserta</strong> yang sedang aktif/terkunci ${scopeText} akan di-reset sesi loginnya secara serentak agar dapat login ulang. Lanjutkan?`,
+        confirmText: 'Ya, Reset Login Semua',
+        type: 'warning',
+        icon: 'fa-unlock-keyhole'
+      });
+      if (!ok) return;
+
+      // 1. Coba panggil endpoint massal jika tersedia di backend RPC
+      try {
+        const bulkRes = await callBackend(
+          'resetAllStudentsLogin',
+          [STATE.token, { examId }],
+          `Mereset sesi login ${targetStudents.length} peserta...`
+        );
+        if (bulkRes && bulkRes.success) {
+          showToast(bulkRes.message || `Berhasil mereset sesi login ${targetStudents.length} peserta.`, 'success');
+          loadMonitoringData();
+          refreshTeacherData();
+          return;
+        }
+      } catch (e) {
+        // Jika RPC resetAllStudentsLogin belum ada, lanjut ke fallback batch resetStudentLogin
+      }
+
+      // 2. Fallback Batch Paralel per 10 siswa menggunakan RPC resetStudentLogin yang sudah ada
+      showLoading(`Mereset sesi login ${targetStudents.length} peserta...`);
+      let successCount = 0;
+      try {
+        const chunkSize = 10;
+        for (let i = 0; i < targetStudents.length; i += chunkSize) {
+          const chunk = targetStudents.slice(i, i + chunkSize);
+          const results = await Promise.all(
+            chunk.map(st =>
+              callBackend('resetStudentLogin', [STATE.token, st.StudentID], null).catch(() => null)
+            )
+          );
+          successCount += results.filter(r => r && r.success).length;
+        }
+      } finally {
+        hideLoading();
+      }
+
+      if (successCount > 0) {
+        showToast(`Berhasil mereset sesi login ${successCount} peserta secara massal.`, 'success');
+        loadMonitoringData();
+        refreshTeacherData();
+      } else {
+        showToast('Gagal mereset sesi login peserta. Periksa koneksi atau hak akses Anda.', 'error');
+      }
     }
 
     function openCheatLogDetailModal(idx) {
