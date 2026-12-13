@@ -7972,10 +7972,6 @@
         showToast('Akses ditolak: Menu ini hanya tersedia untuk Super Admin.', 'warning');
         return;
       }
-      if (tabId === 'tabTeachers' && !isSchoolOnly) {
-        showToast('Akses ditolak: Menu Data Guru hanya aktif untuk akun Admin Sekolah.', 'warning');
-        return;
-      }
       const adminOnlyTabs = ['tabSettings', 'tabSubjects', 'tabClasses', 'tabStudents', 'tabExams', 'tabTokenRelease', 'tabResults', 'tabItemAnalysis', 'tabMonitoring', 'tabPrintAdmin'];
       if (adminOnlyTabs.includes(tabId) && !isSchoolAdminRole()) {
         showToast('Akses ditolak: Menu ini hanya tersedia untuk Admin Sekolah / Super Admin.', 'warning');
