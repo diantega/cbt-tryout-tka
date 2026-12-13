@@ -1927,10 +1927,14 @@
               <h1>Monitoring Ujian, Deteksi Kecurangan & Reset Login</h1>
               <p>Pantau peserta yang berpindah tab/keluar browser secara real-time dan lakukan reset login jika peserta terkunci.</p>
             </div>
-            <button class="btn btn-primary" onclick="loadMonitoringData()">
-              <i class="fa-solid fa-arrows-rotate"></i> Muat Ulang Monitoring
-            </button>
-          </div>
+            <div style="display:flex; flex-wrap:wrap; gap:10px;">
+              <button class="btn btn-danger hidden" data-super-admin-only="true" onclick="confirmForceCloseAllInExam()">
+                  <i class="fa-solid fa-octagon-exclamation"></i> Force Close Semua Peserta Aktif
+              </button>
+              <button class="btn btn-primary" onclick="loadMonitoringData()">
+                <i class="fa-solid fa-arrows-rotate"></i> Muat Ulang Monitoring
+              </button>
+            </div>
           <div class="card">
             <div class="toolbar-filter">
               <select id="monitoringExamSelect" class="form-control" style="min-width:300px;" onchange="loadMonitoringData()">
@@ -2999,6 +3003,7 @@
     }
 
     async function handleLogout() {
+      stopForceCloseWatcher();
       _cheatListenerActive = false;
       stopBatchAutoSaveLoop();
       if (STATE.examRunner.timerInterval) {
@@ -5745,6 +5750,8 @@
       }
       
       startExamCountdownTimer();
+      STATE.examRunner._isBeingForceClosed = false;
+      startForceCloseWatcher(res.participantId);
       renderCurrentExamQuestion();
       renderExamNavGrid();
     }
@@ -6111,6 +6118,10 @@
           stopBatchAutoSaveLoop();
           handleAutoTimeoutSubmit();
           return { success: false, code: 'TIME_EXPIRED' };
+          } else if (res && res.code === 'FORCE_CLOSED') {
+          stopBatchAutoSaveLoop();
+          triggerClientForceClosedShutdown(res.message || 'Ujian Anda telah dihentikan paksa oleh Super Admin.');
+          return { success: false, code: 'FORCE_CLOSED' };
         } else {
           throw new Error((res && res.message) || 'Gagal menyimpan batch jawaban');
         }
@@ -6171,6 +6182,7 @@
     }
 
     async function executeSubmitStudentExam(isAutoTimeout) {
+      stopForceCloseWatcher();
       _cheatListenerActive = false;
       const lockOverlay = document.getElementById('antiCheatLockOverlay');
       if (lockOverlay) lockOverlay.classList.add('hidden');
@@ -6411,39 +6423,259 @@
       const examId = document.getElementById('monitoringExamSelect').value;
       const res = await callBackend('getExamMonitoringData', [STATE.token, examId], 'Memuat data monitoring & kecurangan...');
       if (!res || !res.success) return;
-
+    
       const tbody = document.getElementById('monitoringTableBody');
       if (!res.monitoring || res.monitoring.length === 0) {
         tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px;">Belum ada peserta aktif pada ujian yang dipilih.</td></tr>';
         return;
       }
-
+    
+      const isSuper = isSuperAdminRole();
       window._monitoringCache = res.monitoring;
-      tbody.innerHTML = res.monitoring.map((m, idx) => `
-        <tr>
-          <td>
-            <strong>${escapeHtml(m.StudentName)}</strong>
-            <div style="font-size:11.5px; color:var(--text-muted);">NIS: ${escapeHtml(m.NIS)}</div>
-          </td>
-          <td><span class="badge badge-blue">${escapeHtml(m.ClassName)}</span></td>
-          <td style="font-size:12.5px;">${escapeHtml(m.ExamTitle)}</td>
-          <td><span class="badge ${m.Status === 'SUBMITTED' ? 'badge-green' : 'badge-yellow'}">${escapeHtml(m.Status)}</span></td>
-          <td>${m.IsLoggedIn ? '<span class="badge badge-green">Aktif / Terkunci</span>' : '<span class="badge badge-gray">Offline</span>'}</td>
-          <td>
-            ${m.CheatCount > 0
-              ? `<span class="badge badge-red" style="cursor:pointer;" onclick="openCheatLogDetailModal(${idx})" title="Klik untuk melihat riwayat waktu">
-                   <i class="fa-solid fa-triangle-exclamation"></i> ${m.CheatCount}x Pelanggaran
-                 </span>
-                 <div style="font-size:11px; color:var(--danger); margin-top:3px;">Terakhir: ${escapeHtml(m.LastCheatTime)}</div>`
-              : '<span class="badge badge-green">Aman (0)</span>'}
-          </td>
-          <td>
-            <button class="btn btn-warning btn-sm" onclick="handleResetStudentLogin('${m.StudentID}', '${escapeHtml(m.StudentName)}')">
-              <i class="fa-solid fa-unlock-keyhole"></i> Reset Login
-            </button>
-          </td>
-        </tr>
-      `).join('');
+    
+      tbody.innerHTML = res.monitoring.map((m, idx) => {
+        const isFinished = ['SUBMITTED', 'FORCE_CLOSED', 'SELESAI'].includes(String(m.Status || '').toUpperCase());
+        const statusBadge = String(m.Status || '').toUpperCase() === 'FORCE_CLOSED'
+          ? '<span class="badge badge-red"><i class="fa-solid fa-ban"></i> FORCE CLOSED</span>'
+          : (isFinished
+              ? `<span class="badge badge-green">${escapeHtml(m.Status)}</span>`
+              : `<span class="badge badge-yellow">${escapeHtml(m.Status || 'IN_PROGRESS')}</span>`);
+    
+        const forceCloseBtn = (isSuper && !isFinished)
+          ? `<button class="btn btn-danger btn-sm" onclick="confirmForceCloseStudent('${m.ParticipantID}', '${escapeHtml(m.StudentName)}', '${escapeHtml(m.ExamTitle)}')" title="Hentikan Paksa Ujian Siswa">
+               <i class="fa-solid fa-circle-stop"></i> Force Close
+             </button>`
+          : '';
+    
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(m.StudentName)}</strong>
+              <div style="font-size:11.5px; color:var(--text-muted);">NIS: ${escapeHtml(m.NIS)}</div>
+            </td>
+            <td><span class="badge badge-blue">${escapeHtml(m.ClassName)}</span></td>
+            <td style="font-size:12.5px;">${escapeHtml(m.ExamTitle)}</td>
+            <td>${statusBadge}</td>
+            <td>${m.IsLoggedIn ? '<span class="badge badge-green">Aktif / Terkunci</span>' : '<span class="badge badge-gray">Offline</span>'}</td>
+            <td>
+              ${m.CheatCount > 0
+                ? `<span class="badge badge-red" style="cursor:pointer;" onclick="openCheatLogDetailModal(${idx})" title="Klik untuk melihat riwayat waktu">
+                     <i class="fa-solid fa-triangle-exclamation"></i> ${m.CheatCount}x Pelanggaran
+                   </span>
+                   <div style="font-size:11px; color:var(--danger); margin-top:3px;">Terakhir: ${escapeHtml(m.LastCheatTime)}</div>`
+                : '<span class="badge badge-green">Aman (0)</span>'}
+            </td>
+            <td>
+              <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <button class="btn btn-warning btn-sm" onclick="handleResetStudentLogin('${m.StudentID}', '${escapeHtml(m.StudentName)}')" title="Reset Login Siswa">
+                  <i class="fa-solid fa-unlock-keyhole"></i> Reset Login
+                </button>
+                ${forceCloseBtn}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function confirmForceCloseStudent(participantId, studentName, examTitle) {
+      if (!isSuperAdminRole()) {
+        showToast('Akses ditolak: Fitur Force Close hanya dapat dilakukan oleh Super Admin.', 'error');
+        return;
+      }
+    
+      const body = `
+        <div style="font-size:13.5px; line-height:1.6;">
+          <p>Anda akan menghentikan paksa sesi ujian untuk peserta berikut:</p>
+          <div style="background:#fef2f2; border:1px solid #fecaca; padding:12px; border-radius:8px; margin:12px 0;">
+            <div><strong>Nama Peserta:</strong> ${escapeHtml(studentName)}</div>
+            <div><strong>Jadwal Ujian:</strong> ${escapeHtml(examTitle)}</div>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Alasan Force Close (Ditampilkan di layar siswa) *</label>
+            <input type="text" id="mdlForceCloseReason" class="form-control" value="Dihentikan paksa oleh Super Admin / Pengawas Pusat." required>
+          </div>
+          <p style="font-size:12px; color:var(--text-muted); margin-top:10px;">
+            * Jawaban terakhir siswa yang tersimpan di server akan otomatis dikunci dan dihitung nilainya.
+          </p>
+        </div>
+      `;
+    
+      const footer = `
+        <button class="btn btn-outline" onclick="closeUniversalModal()">Batal</button>
+        <button class="btn btn-danger" onclick="executeForceCloseStudent('${participantId}')">
+          <i class="fa-solid fa-circle-stop"></i> Ya, Hentikan Paksa Sekarang
+        </button>
+      `;
+    
+      openUniversalModal('Konfirmasi Force Close Ujian Siswa', body, footer);
+    }
+    
+    async function executeForceCloseStudent(participantId) {
+      const reasonEl = document.getElementById('mdlForceCloseReason');
+      const reason = reasonEl ? reasonEl.value.trim() : 'Dihentikan paksa oleh Super Admin.';
+      closeUniversalModal();
+    
+      const res = await callBackend(
+        'forceCloseStudentExam',
+        [STATE.token, { participantId, reason }],
+        'Menghentikan paksa ujian & menghitung nilai akhir siswa...'
+      );
+    
+      if (res && res.success) {
+        showToast(res.message || 'Ujian siswa berhasil dihentikan paksa (Force Closed).', 'success');
+        loadMonitoringData();
+        refreshTeacherData();
+      } else {
+        showToast((res && res.message) || 'Gagal melakukan Force Close pada peserta.', 'error');
+      }
+    }
+    
+    /* --- EKSEKUSI FORCE CLOSE MASSAL PER JADWAL UJIAN OLEH SUPER ADMIN --- */
+    async function confirmForceCloseAllInExam() {
+      if (!isSuperAdminRole()) {
+        showToast('Akses ditolak: Fitur Force Close hanya dapat dilakukan oleh Super Admin.', 'error');
+        return;
+      }
+    
+      const examId = document.getElementById('monitoringExamSelect').value;
+      if (!examId) {
+        showToast('Pilih salah satu Jadwal Ujian pada filter di atas sebelum melakukan Force Close massal.', 'warning');
+        return;
+      }
+    
+      const activeParticipants = (window._monitoringCache || []).filter(
+        m => !['SUBMITTED', 'FORCE_CLOSED', 'SELESAI'].includes(String(m.Status || '').toUpperCase())
+      );
+    
+      if (activeParticipants.length === 0) {
+        showToast('Tidak ada peserta yang sedang aktif mengerjakan pada ujian ini.', 'info');
+        return;
+      }
+    
+      const ok = await showConfirmDialog({
+        title: 'Force Close Semua Peserta Aktif?',
+        message: `Sebanyak <strong>${activeParticipants.length} peserta</strong> yang sedang mengerjakan ujian ini akan <strong>dihentikan paksa secara serentak</strong> dan nilainya langsung dikunci. Lanjutkan?`,
+        confirmText: 'Ya, Force Close Semua',
+        type: 'danger',
+        icon: 'fa-circle-stop'
+      });
+      if (!ok) return;
+    
+      const res = await callBackend(
+        'forceCloseAllActiveInExam',
+        [STATE.token, { examId, reason: 'Sesi ujian dihentikan serentak oleh Super Admin.' }],
+        `Menghentikan paksa ${activeParticipants.length} peserta aktif...`
+      );
+    
+      if (res && res.success) {
+        showToast(res.message || 'Seluruh peserta aktif berhasil di-Force Close.', 'success');
+        loadMonitoringData();
+        refreshTeacherData();
+      } else {
+        showToast((res && res.message) || 'Gagal melakukan Force Close massal.', 'error');
+      }
+    }
+    
+    /* =====================================================================
+       LISTENER REAL-TIME DI SISI SISWA (MENDETEKSI FORCE CLOSE DARI SUPER ADMIN)
+       ===================================================================== */
+    let _forceCloseRealtimeChannel = null;
+    let _forceClosePollTimer = null;
+    
+    function startForceCloseWatcher(participantId) {
+      stopForceCloseWatcher();
+      if (!participantId) return;
+    
+      // 1. Jalur Utama: Supabase Realtime (Instan < 1 detik saat status participant berubah)
+      if (supabaseClient) {
+        _forceCloseRealtimeChannel = supabaseClient
+          .channel('force-close-watch-' + participantId)
+          .on(
+            'postgres_changes',
+            {
+              event: 'UPDATE',
+              schema: 'public',
+              table: 'exam_participants', // Sesuaikan jika nama tabel Anda berbeda
+              filter: `participant_id=eq.${participantId}`
+            },
+            (payload) => {
+              const row = payload.new || {};
+              const st = String(row.status || row.Status || '').toUpperCase();
+              if (st === 'FORCE_CLOSED' || st === 'SUBMITTED') {
+                triggerClientForceClosedShutdown(row.force_close_reason || row.ForceCloseReason || 'Ujian Anda telah dihentikan paksa oleh Super Admin.');
+              }
+            }
+          )
+          .subscribe();
+      }
+    
+      // 2. Jalur Cadangan (Fallback Polling setiap 8 detik jika Realtime terblokir firewall sekolah)
+      _forceClosePollTimer = setInterval(async () => {
+        if (!STATE.examRunner.participantId) {
+          stopForceCloseWatcher();
+          return;
+        }
+        try {
+          const check = await callBackend('checkParticipantExamStatus', [STATE.token, participantId], null);
+          if (check && check.forceClosed) {
+            triggerClientForceClosedShutdown(check.reason || 'Ujian Anda telah dihentikan paksa oleh Super Admin.');
+          }
+        } catch (e) {}
+      }, 8000);
+    }
+    
+    function stopForceCloseWatcher() {
+      if (_forceCloseRealtimeChannel && supabaseClient) {
+        supabaseClient.removeChannel(_forceCloseRealtimeChannel);
+        _forceCloseRealtimeChannel = null;
+      }
+      if (_forceClosePollTimer) {
+        clearInterval(_forceClosePollTimer);
+        _forceClosePollTimer = null;
+      }
+    }
+    
+    async function triggerClientForceClosedShutdown(reasonMsg) {
+      if (STATE.examRunner._isBeingForceClosed) return;
+      STATE.examRunner._isBeingForceClosed = true;
+    
+      stopForceCloseWatcher();
+      stopBatchAutoSaveLoop();
+      _cheatListenerActive = false;
+    
+      if (STATE.examRunner.timerInterval) {
+        clearInterval(STATE.examRunner.timerInterval);
+      }
+    
+      const lockOverlay = document.getElementById('antiCheatLockOverlay');
+      if (lockOverlay) lockOverlay.classList.add('hidden');
+      exitExamFullscreen();
+      closeUniversalModal();
+    
+      // Tampilkan modal peringatan resmi di layar siswa
+      openUniversalModal(
+        '<span style="color:var(--danger);"><i class="fa-solid fa-circle-stop"></i> UJIAN DIHENTIKAN PAKSA</span>',
+        `<div style="text-align:center; padding:10px 4px;">
+           <p style="font-size:14.5px; font-weight:700; color:var(--text-main); margin-bottom:8px;">
+             Sesi ujian Anda telah dihentikan secara paksa (Force Close).
+           </p>
+           <div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px; border-radius:8px; font-size:13px; margin-bottom:12px;">
+             <strong>Keterangan:</strong> ${escapeHtml(reasonMsg)}
+           </div>
+           <p style="font-size:12.5px; color:var(--text-muted);">
+             Jawaban terakhir Anda telah dikunci dan diproses oleh sistem.
+           </p>
+         </div>`,
+        `<button class="btn btn-primary btn-block" onclick="closeUniversalModal(); loadStudentDashboard();">
+           Kembali ke Dashboard Siswa
+         </button>`
+      );
+    
+      STATE.examRunner.participantId = '';
+      document.getElementById('examRunnerView').classList.add('hidden');
+      document.getElementById('studentDashboardView').classList.remove('hidden');
+      loadStudentDashboard();
     }
 
     function openCheatLogDetailModal(idx) {
