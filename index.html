@@ -1275,6 +1275,14 @@
               <h1>Manajemen Data Guru</h1>
               <p>Kelola akun guru penyusun soal dan penyelenggara ujian.</p>
             </div>
+            <div style="display:flex; flex-wrap:wrap; gap:10px;">
+              <button type="button" class="btn btn-outline" onclick="downloadTeacherExcelTemplate()">
+                <i class="fa-solid fa-download"></i> Template Excel Guru
+              </button>
+              <label class="btn btn-success" style="cursor:pointer;">
+                <i class="fa-solid fa-file-excel"></i> Impor Excel Guru
+                <input type="file" id="excelTeacherInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleImportTeacherExcel(event)">
+              </label>
             <button class="btn btn-primary" onclick="openTeacherModal()">
               <i class="fa-solid fa-user-plus"></i> Tambah Guru
             </button>
@@ -1342,6 +1350,14 @@
               <h1>Data Mata Pelajaran</h1>
               <p>Kelola daftar kode dan nama mata pelajaran ujian.</p>
             </div>
+            <div style="display:flex; flex-wrap:wrap; gap:10px;">
+              <button type="button" class="btn btn-outline" onclick="downloadSubjectExcelTemplate()">
+                <i class="fa-solid fa-download"></i> Template Excel Mapel
+              </button>
+              <label class="btn btn-success" style="cursor:pointer;">
+                <i class="fa-solid fa-file-excel"></i> Impor Excel Mapel
+                <input type="file" id="excelSubjectInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleImportSubjectExcel(event)">
+              </label>
             <button class="btn btn-primary" onclick="openSubjectModal()">
               <i class="fa-solid fa-plus"></i> Tambah Mata Pelajaran
             </button>
@@ -3668,6 +3684,262 @@
       } else {
         showToast((res && res.message) || 'Mata pelajaran hanya dapat dihapus oleh Super Admin', 'error');
       }
+    }
+
+    /* =====================================================================
+       TEMPLATE & IMPOR EXCEL DATA GURU (SESUAI ISIAN MODAL TAMBAH GURU)
+       ===================================================================== */
+    function downloadTeacherExcelTemplate() {
+      const isSuper = isSuperAdminRole();
+      const defaultSchool = (STATE.master.schools && STATE.master.schools[0]) ? STATE.master.schools[0] : {};
+      const sampleSubj = (STATE.master.subjects && STATE.master.subjects.length > 0)
+        ? STATE.master.subjects.slice(0, 2).map(s => s.SubjectCode).join(', ')
+        : 'MTK, IPA';
+
+      const sampleData = [
+        isSuper ? {
+          NPSN_Sekolah: defaultSchool.NPSN || '20400505',
+          NIP: '198501012010011001',
+          Nama_Lengkap: 'Ahmad Suryadi, S.Pd.',
+          Username: 'ahmad.suryadi',
+          Password: 'Guru123*',
+          No_HP: '081234567890',
+          Kode_Mapel_Diampu: sampleSubj
+        } : {
+          NIP: '198501012010011001',
+          Nama_Lengkap: 'Ahmad Suryadi, S.Pd.',
+          Username: 'ahmad.suryadi',
+          Password: 'Guru123*',
+          No_HP: '081234567890',
+          Kode_Mapel_Diampu: sampleSubj
+        },
+        isSuper ? {
+          NPSN_Sekolah: defaultSchool.NPSN || '20400505',
+          NIP: '-',
+          Nama_Lengkap: 'Siti Nurhaliza, S.Pd.',
+          Username: 'siti.nurhaliza',
+          Password: 'Guru123*',
+          No_HP: '085678901234',
+          Kode_Mapel_Diampu: ''
+        } : {
+          NIP: '-',
+          Nama_Lengkap: 'Siti Nurhaliza, S.Pd.',
+          Username: 'siti.nurhaliza',
+          Password: 'Guru123*',
+          No_HP: '085678901234',
+          Kode_Mapel_Diampu: ''
+        }
+      ];
+
+      const ws = XLSX.utils.json_to_sheet(sampleData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Template_Guru');
+      XLSX.writeFile(wb, 'Template_Impor_Guru_CBT.xlsx');
+    }
+
+    function handleImportTeacherExcel(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const jsonRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+          event.target.value = '';
+
+          if (!jsonRows || jsonRows.length === 0) {
+            showToast('File Excel guru kosong atau format tidak sesuai.', 'error');
+            return;
+          }
+
+          const isSuper = isSuperAdminRole();
+          const defaultSchoolId = STATE.session
+            ? String(STATE.session.SchoolID || STATE.session.RefID || '').trim()
+            : '';
+
+          // Pemetaan Kode/Nama Mapel ke SubjectID
+          const subjectLookup = {};
+          (STATE.master.subjects || []).forEach(s => {
+            if (s.SubjectCode) subjectLookup[String(s.SubjectCode).trim().toLowerCase()] = s.SubjectID;
+            if (s.SubjectName) subjectLookup[String(s.SubjectName).trim().toLowerCase()] = s.SubjectID;
+            if (s.SubjectID) subjectLookup[String(s.SubjectID).trim().toLowerCase()] = s.SubjectID;
+          });
+
+          // Pemetaan NPSN/Nama Sekolah ke SchoolID (untuk Super Admin)
+          const schoolLookup = {};
+          (STATE.master.schools || []).forEach(sc => {
+            if (sc.NPSN) schoolLookup[String(sc.NPSN).trim().toLowerCase()] = sc.SchoolID;
+            if (sc.SchoolName) schoolLookup[String(sc.SchoolName).trim().toLowerCase()] = sc.SchoolID;
+            if (sc.SchoolID) schoolLookup[String(sc.SchoolID).trim().toLowerCase()] = sc.SchoolID;
+          });
+
+          const validPayloads = [];
+          let skippedCount = 0;
+
+          jsonRows.forEach(row => {
+            const fullName = String(row.Nama_Lengkap || row['Nama Lengkap'] || row.Nama || '').trim();
+            const username = String(row.Username || row['Username Login'] || '').trim();
+            if (!fullName || !username) {
+              skippedCount++;
+              return;
+            }
+
+            const nipRaw = String(row.NIP || '').trim();
+            const nip = nipRaw === '-' ? '' : nipRaw;
+            const password = String(row.Password || 'Guru123*').trim();
+            const phone = String(row.No_HP || row['No. HP'] || row.Phone || '').trim();
+
+            let schoolId = defaultSchoolId;
+            if (isSuper) {
+              const schKey = String(row.NPSN_Sekolah || row.Sekolah || row.SchoolID || '').trim().toLowerCase();
+              schoolId = schoolLookup[schKey] || (STATE.activeRegionFilter && STATE.activeRegionFilter.schoolId) || '';
+              if (!schoolId) {
+                skippedCount++;
+                return;
+              }
+            }
+
+            const rawSubjs = String(row.Kode_Mapel_Diampu || row.Mata_Pelajaran || row.Mapel || '').trim();
+            const mappedSubjectIds = rawSubjs
+              ? rawSubjs.split(/[,;]+/)
+                  .map(item => subjectLookup[item.trim().toLowerCase()] || '')
+                  .filter(Boolean)
+              : [];
+
+            validPayloads.push({
+              TeacherID: '',
+              NIP: nip,
+              FullName: fullName,
+              Username: username,
+              Password: password,
+              Phone: phone,
+              Role: 'GURU',
+              SchoolID: schoolId,
+              SubjectIDs: mappedSubjectIds.join(',')
+            });
+          });
+
+          if (validPayloads.length === 0) {
+            showToast('Tidak ada baris data guru yang valid untuk diimpor. Periksa kolom wajib (Nama_Lengkap, Username, dan NPSN_Sekolah).', 'error');
+            return;
+          }
+
+          showLoading(`Mengimpor ${validPayloads.length} data guru...`);
+          let successCount = 0;
+          try {
+            const chunkSize = 5;
+            for (let i = 0; i < validPayloads.length; i += chunkSize) {
+              const chunk = validPayloads.slice(i, i + chunkSize);
+              const results = await Promise.all(
+                chunk.map(payload => callBackend('saveTeacher', [STATE.token, payload], null).catch(() => null))
+              );
+              successCount += results.filter(r => r && r.success).length;
+            }
+          } finally {
+            hideLoading();
+          }
+
+          if (successCount > 0) {
+            const infoSkip = skippedCount > 0 ? ` (${skippedCount} baris dilewati karena tidak lengkap)` : '';
+            showToast(`Berhasil mengimpor ${successCount} data guru${infoSkip}.`, 'success');
+            refreshTeacherData();
+          } else {
+            showToast('Gagal mengimpor data guru. Pastikan username belum terdaftar.', 'error');
+          }
+        } catch (err) {
+          hideLoading();
+          showToast('Gagal membaca file Excel guru: ' + err.message, 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+    
+    /* =====================================================================
+       TEMPLATE & IMPOR EXCEL MATA PELAJARAN (SESUAI ISIAN MODAL TAMBAH MAPEL)
+       ===================================================================== */
+    function downloadSubjectExcelTemplate() {
+      const sampleData = [
+        { Kode_Mapel: 'BIN', Nama_Mata_Pelajaran: 'Bahasa Indonesia' },
+        { Kode_Mapel: 'MAT', Nama_Mata_Pelajaran: 'Matematika' },
+        { Kode_Mapel: 'IPAS', Nama_Mata_Pelajaran: 'Ilmu Pengetahuan Alam dan Sosial' }
+      ];
+      const ws = XLSX.utils.json_to_sheet(sampleData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Template_Mapel');
+      XLSX.writeFile(wb, 'Template_Impor_Mapel_CBT.xlsx');
+    }
+
+    function handleImportSubjectExcel(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const workbook = XLSX.read(data, { type: 'array' });
+          const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+          const jsonRows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
+          event.target.value = '';
+
+          if (!jsonRows || jsonRows.length === 0) {
+            showToast('File Excel mata pelajaran kosong atau format tidak sesuai.', 'error');
+            return;
+          }
+
+          const validPayloads = [];
+          let skippedCount = 0;
+
+          jsonRows.forEach(row => {
+            const code = String(row.Kode_Mapel || row['Kode Mapel'] || row.SubjectCode || '').trim().toUpperCase();
+            const name = String(row.Nama_Mata_Pelajaran || row['Nama Mata Pelajaran'] || row.SubjectName || '').trim();
+            if (!code || !name) {
+              skippedCount++;
+              return;
+            }
+            validPayloads.push({
+              SubjectID: '',
+              SubjectCode: code,
+              SubjectName: name
+            });
+          });
+
+          if (validPayloads.length === 0) {
+            showToast('Tidak ada data mata pelajaran valid. Pastikan kolom Kode_Mapel dan Nama_Mata_Pelajaran terisi.', 'error');
+            return;
+          }
+
+          showLoading(`Mengimpor ${validPayloads.length} mata pelajaran...`);
+          let successCount = 0;
+          try {
+            const chunkSize = 5;
+            for (let i = 0; i < validPayloads.length; i += chunkSize) {
+              const chunk = validPayloads.slice(i, i + chunkSize);
+              const results = await Promise.all(
+                chunk.map(payload => callBackend('saveSubject', [STATE.token, payload], null).catch(() => null))
+              );
+              successCount += results.filter(r => r && r.success).length;
+            }
+          } finally {
+            hideLoading();
+          }
+
+          if (successCount > 0) {
+            const infoSkip = skippedCount > 0 ? ` (${skippedCount} baris dilewati)` : '';
+            showToast(`Berhasil mengimpor ${successCount} mata pelajaran${infoSkip}.`, 'success');
+            refreshTeacherData();
+          } else {
+            showToast('Gagal mengimpor mata pelajaran. Periksa apakah kode mapel sudah ada.', 'error');
+          }
+        } catch (err) {
+          hideLoading();
+          showToast('Gagal membaca file Excel mata pelajaran: ' + err.message, 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
     }
     /* ================= CRUD 3: DATA KELAS ================= */
     function renderClassesTable() {
