@@ -1344,8 +1344,8 @@
         </section>
         
         <!-- ==================== TAB 4: DATA MATA PELAJARAN ==================== -->
-        <section id="tabSubjects" class="teacher-tab hidden">
-          <div class="page-header">
+        <section id="tabSubjects" class="teacher-tab hidden" style="width: 100%;">
+          <div class="page-header" style="width: 100%;">
             <div class="page-title">
               <h1>Data Mata Pelajaran</h1>
               <p>Kelola daftar kode dan nama mata pelajaran ujian.</p>
@@ -1358,19 +1358,20 @@
                 <i class="fa-solid fa-file-excel"></i> Impor Excel Mapel
                 <input type="file" id="excelSubjectInput" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleImportSubjectExcel(event)">
               </label>
-            <button class="btn btn-primary" onclick="openSubjectModal()">
-              <i class="fa-solid fa-plus"></i> Tambah Mata Pelajaran
-            </button>
+              <button type="button" class="btn btn-primary" onclick="openSubjectModal()">
+                <i class="fa-solid fa-plus"></i> Tambah Mata Pelajaran
+              </button>
+            </div>
           </div>
-          <div class="card">
-            <div class="table-responsive">
-              <table class="data-table">
+          <div class="card" style="width: 100%; max-width: 100%; box-sizing: border-box;">
+            <div class="table-responsive" style="width: 100%;">
+              <table class="data-table" style="width: 100%;">
                 <thead>
                   <tr>
-                    <th>Kode Mapel</th>
-                    <th>Nama Mata Pelajaran</th>
-                    <th>ID Sistem</th>
-                    <th>Aksi</th>
+                    <th style="width: 15%;">Kode Mapel</th>
+                    <th style="width: 45%;">Nama Mata Pelajaran</th>
+                    <th style="width: 25%;">ID Sistem</th>
+                    <th style="width: 15%; text-align: right;">Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="subjectsTableBody"></tbody>
