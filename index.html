@@ -6024,7 +6024,7 @@
       document.getElementById('studentWelcomeMeta').textContent = `NIS: ${st.NIS} • Kelas: ${st.ClassName} • Silakan pilih ujian yang sedang aktif di bawah ini.`;
 
       const container = document.getElementById('studentAvailableExamsContainer');
-      const exams = res.availableExams || [];
+     const allExams = res.availableExams || [];
       const now = new Date();
       const pad = (n) => String(n).padStart(2, '0');
       const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
@@ -6037,9 +6037,7 @@
         const startTimeStr = String(ex.StartTime || '00:00').trim().substring(0, 5);
         const endTimeStr = String(ex.EndTime || '23:59').trim().substring(0, 5);
 
-        return (
-          examDateStr === todayStr
-        );
+        return examDateStr === todayStr;
       });
       if (exams.length === 0) {
         container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-muted);">Tidak ada jadwal ujian yang sedang aktif untuk hari dan jam saat ini.</div>';
