@@ -6025,8 +6025,24 @@
 
       const container = document.getElementById('studentAvailableExamsContainer');
       const exams = res.availableExams || [];
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const currentTimeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+      const exams = allExams.filter(ex => {
+        if (ex.HasActiveAttempt) return true;
+
+        const examDateStr = String(ex.ExamDate || '').trim().substring(0, 10);
+        const startTimeStr = String(ex.StartTime || '00:00').trim().substring(0, 5);
+        const endTimeStr = String(ex.EndTime || '23:59').trim().substring(0, 5);
+
+        return (
+          examDateStr === todayStr
+        );
+      });
       if (exams.length === 0) {
-        container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-muted);">Belum ada jadwal ujian untuk kelas Anda saat ini.</div>';
+        container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-muted);">Tidak ada jadwal ujian yang sedang aktif untuk hari dan jam saat ini.</div>';
       } else {
         container.innerHTML = exams.map(ex => {
           const canStart = ex.HasActiveAttempt || (ex.IsScheduleOpen && ex.AttemptsUsed < ex.MaxAttempts);
