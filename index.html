@@ -6021,7 +6021,7 @@
       const st = res.student;
       document.getElementById('studentProfileBadge').innerHTML = `<i class="fa-solid fa-user-graduate"></i> ${escapeHtml(st.FullName)} (${escapeHtml(st.ClassName)})`;
       document.getElementById('studentWelcomeTitle').textContent = `Selamat Datang, ${st.FullName}!`;
-      document.getElementById('studentWelcomeMeta').textContent = `NIS: ${st.NIS} • Kelas: ${st.ClassName} • Silakan pilih ujian yang sedang aktif di bawah ini.`;
+      document.getElementById('studentWelcomeMeta').textContent = `NISN: ${st.NISN || '-'} • Kelas: ${st.ClassName} • Silakan pilih ujian yang sedang aktif di bawah ini.`;
 
       const container = document.getElementById('studentAvailableExamsContainer');
      const allExams = res.availableExams || [];
