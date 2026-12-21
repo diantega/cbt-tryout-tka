@@ -928,6 +928,51 @@
       font-size: 30px;
       margin: 0 auto 16px;
     }
+
+    /* ================= LIVE SNAPSHOT KAMERA (MONITORING) ================= */
+    .snapshot-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 16px;
+      margin-top: 4px;
+    }
+    .snapshot-card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+    }
+    .snapshot-img-wrap {
+      width: 100%;
+      height: 160px;
+      background: #0f172a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #94a3b8;
+      font-size: 12px;
+      overflow: hidden;
+      position: relative;
+    }
+    .snapshot-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      cursor: pointer;
+    }
+    .snapshot-meta {
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .snapshot-meta strong {
+      display: block;
+      font-size: 13px;
+      color: var(--text-main);
+    }
   </style>
 </head>
 <body>
@@ -1954,25 +1999,30 @@
               <p>Pantau peserta yang berpindah tab/keluar browser secara real-time dan lakukan reset login jika peserta terkunci.</p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:10px;">
-              <button class="btn btn-danger hidden" data-super-admin-only="true" onclick="confirmForceCloseAllInExam()">
-                  <i class="fa-solid fa-octagon-exclamation"></i> Force Close Semua Peserta Aktif
-              </button>
-              <button class="btn btn-warning hidden" data-super-admin-only="true" onclick="confirmResetLoginAllInMonitoring()">
-                <i class="fa-solid fa-unlock-keyhole"></i> Reset Login Semua Peserta
-              </button>
               <button class="btn btn-primary" onclick="loadMonitoringData()">
                 <i class="fa-solid fa-arrows-rotate"></i> Muat Ulang Monitoring
               </button>
             </div>
           </div>
-          
+
           <div class="card">
-            <div class="toolbar-filter">
+            <div class="toolbar-filter" style="flex-direction:column; align-items:flex-start; gap:12px;">
               <select id="monitoringExamSelect" class="form-control" style="min-width:300px;" onchange="loadMonitoringData()">
                 <option value="">-- Semua Ujian --</option>
               </select>
+
+              <div style="display:flex; flex-wrap:wrap; gap:10px;">
+                <button type="button" id="btnSubViewTable" class="btn btn-primary btn-sm" onclick="switchMonitoringSubView('TABLE')">
+                  <i class="fa-solid fa-table"></i> Tabel Monitoring
+                </button>
+                <button type="button" id="btnSubViewSnapshot" class="btn btn-outline btn-sm" onclick="switchMonitoringSubView('SNAPSHOT')">
+                  <i class="fa-solid fa-video"></i> Live Snapshot Kamera
+                </button>
+              </div>
             </div>
-            <div class="table-responsive">
+
+            <!-- SUB-VIEW 1: TABEL MONITORING -->
+            <div id="monitoringTableView" class="table-responsive">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -1986,9 +2036,18 @@
                   </tr>
                 </thead>
                 <tbody id="monitoringTableBody">
-                  <tr><td colspan="7" style="text-align:center; padding:20px;">Klik Muat Ulang Monitoring untuk melihat aktivitas peserta.</td></tr>
+                  <tr><td colspan="7" style="text-align:center; padding:20px;">Belum ada peserta aktif pada ujian yang dipilih.</td></tr>
                 </tbody>
               </table>
+            </div>
+
+            <!-- SUB-VIEW 2: LIVE SNAPSHOT KAMERA -->
+            <div id="monitoringSnapshotView" class="hidden">
+              <div id="monitoringSnapshotGrid" class="snapshot-grid">
+                <div style="grid-column:1/-1; text-align:center; padding:28px; color:var(--text-muted); border:1px solid var(--border); border-radius:10px;">
+                  Belum ada snapshot kamera peserta pada ujian yang dipilih.
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -6859,65 +6918,159 @@
     });
 
     /* --- MONITORING UJIAN & RESET LOGIN (ADMIN) --- */
-    async function loadMonitoringData() {
-      const examId = document.getElementById('monitoringExamSelect').value;
-      const res = await callBackend('getExamMonitoringData', [STATE.token, examId], 'Memuat data monitoring & kecurangan...');
-      if (!res || !res.success) return;
-    
-      const tbody = document.getElementById('monitoringTableBody');
-      if (!res.monitoring || res.monitoring.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px;">Belum ada peserta aktif pada ujian yang dipilih.</td></tr>';
+    let _monitoringSubView = 'TABLE';
+
+    function switchMonitoringSubView(mode) {
+      _monitoringSubView = mode;
+      const tblView = document.getElementById('monitoringTableView');
+      const snapView = document.getElementById('monitoringSnapshotView');
+      const btnTbl = document.getElementById('btnSubViewTable');
+      const btnSnap = document.getElementById('btnSubViewSnapshot');
+
+      if (!tblView || !snapView) return;
+
+      if (mode === 'SNAPSHOT') {
+        tblView.classList.add('hidden');
+        snapView.classList.remove('hidden');
+        btnTbl.classList.remove('btn-primary');
+        btnTbl.classList.add('btn-outline');
+        btnSnap.classList.remove('btn-outline');
+        btnSnap.classList.add('btn-primary');
+        renderMonitoringSnapshots(window._monitoringCache || []);
+      } else {
+        snapView.classList.add('hidden');
+        tblView.classList.remove('hidden');
+        btnSnap.classList.remove('btn-primary');
+        btnSnap.classList.add('btn-outline');
+        btnTbl.classList.remove('btn-outline');
+        btnTbl.classList.add('btn-primary');
+      }
+    }
+
+    function renderMonitoringSnapshots(list) {
+      const grid = document.getElementById('monitoringSnapshotGrid');
+      if (!grid) return;
+
+      if (!list || list.length === 0) {
+        grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:28px; color:var(--text-muted); border:1px solid var(--border); border-radius:10px;">
+          Belum ada peserta aktif / snapshot kamera pada ujian yang dipilih.
+        </div>`;
         return;
       }
-    
-      const isSuper = isSuperAdminRole();
-      window._monitoringCache = res.monitoring;
-    
-      tbody.innerHTML = res.monitoring.map((m, idx) => {
-        const isFinished = ['SUBMITTED', 'FORCE_CLOSED', 'SELESAI'].includes(String(m.Status || '').toUpperCase());
-        const statusBadge = String(m.Status || '').toUpperCase() === 'FORCE_CLOSED'
-          ? '<span class="badge badge-red"><i class="fa-solid fa-ban"></i> FORCE CLOSED</span>'
-          : (isFinished
-              ? `<span class="badge badge-green">${escapeHtml(m.Status)}</span>`
-              : `<span class="badge badge-yellow">${escapeHtml(m.Status || 'IN_PROGRESS')}</span>`);
-    
-        const forceCloseBtn = (isSuper && !isFinished)
-          ? `<button class="btn btn-danger btn-sm" onclick="confirmForceCloseStudent('${m.ParticipantID}', '${escapeHtml(m.StudentName)}', '${escapeHtml(m.ExamTitle)}')" title="Hentikan Paksa Ujian Siswa">
-               <i class="fa-solid fa-circle-stop"></i> Force Close
-             </button>`
-          : '';
-    
+
+      grid.innerHTML = list.map(m => {
+        const snapUrl = m.LastSnapshotURL || m.CameraSnapshotURL || '';
+        const snapTime = m.LastSnapshotTime || m.UpdatedAt || '-';
+        const imgHtml = snapUrl
+          ? `<img src="${escapeHtml(snapUrl)}" alt="Snapshot ${escapeHtml(m.StudentName)}" onclick="window.open('${escapeHtml(snapUrl)}', '_blank')">`
+          : `<div style="text-align:center; padding:12px;">
+               <i class="fa-solid fa-video-slash" style="font-size:24px; display:block; margin-bottom:6px; opacity:0.6;"></i>
+               Belum ada snapshot kamera
+             </div>`;
+
         return `
-          <tr>
-            <td>
+          <div class="snapshot-card">
+            <div class="snapshot-img-wrap">
+              ${imgHtml}
+            </div>
+            <div class="snapshot-meta">
               <strong>${escapeHtml(m.StudentName)}</strong>
-              <div style="font-size:11.5px; color:var(--text-muted);">NIS: ${escapeHtml(m.NIS)}</div>
-            </td>
-            <td><span class="badge badge-blue">${escapeHtml(m.ClassName)}</span></td>
-            <td style="font-size:12.5px;">${escapeHtml(m.ExamTitle)}</td>
-            <td>${statusBadge}</td>
-            <td>${m.IsLoggedIn ? '<span class="badge badge-green">Aktif / Terkunci</span>' : '<span class="badge badge-gray">Offline</span>'}</td>
-            <td>
-              ${m.CheatCount > 0
-                ? `<span class="badge badge-red" style="cursor:pointer;" onclick="openCheatLogDetailModal(${idx})" title="Klik untuk melihat riwayat waktu">
-                     <i class="fa-solid fa-triangle-exclamation"></i> ${m.CheatCount}x Pelanggaran
-                   </span>
-                   <div style="font-size:11px; color:var(--danger); margin-top:3px;">Terakhir: ${escapeHtml(m.LastCheatTime)}</div>`
-                : '<span class="badge badge-green">Aman (0)</span>'}
-            </td>
-            <td>
-              <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                <button class="btn btn-warning btn-sm" onclick="handleResetStudentLogin('${m.StudentID}', '${escapeHtml(m.StudentName)}')" title="Reset Login Siswa">
-                  <i class="fa-solid fa-unlock-keyhole"></i> Reset Login
-                </button>
-                ${forceCloseBtn}
+              <div style="color:var(--text-muted);">NIS: ${escapeHtml(m.NIS)} • ${escapeHtml(m.ClassName)}</div>
+              <div style="margin-top:4px;">
+                <span class="badge ${m.Status === 'SUBMITTED' ? 'badge-green' : 'badge-yellow'}">${escapeHtml(m.Status)}</span>
+                ${m.CheatCount > 0 ? `<span class="badge badge-red">${m.CheatCount}x Pelanggaran</span>` : ''}
               </div>
-            </td>
-          </tr>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Update: ${escapeHtml(snapTime)}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+    
+    function renderMonitoringSnapshots(list) {
+      const grid = document.getElementById('monitoringSnapshotGrid');
+      if (!grid) return;
+
+      if (!list || list.length === 0) {
+        grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:28px; color:var(--text-muted); border:1px solid var(--border); border-radius:10px;">
+          Belum ada peserta aktif / snapshot kamera pada ujian yang dipilih.
+        </div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map(m => {
+        const snapUrl = m.LastSnapshotURL || m.CameraSnapshotURL || '';
+        const snapTime = m.LastSnapshotTime || m.UpdatedAt || '-';
+        const imgHtml = snapUrl
+          ? `<img src="${escapeHtml(snapUrl)}" alt="Snapshot ${escapeHtml(m.StudentName)}" onclick="window.open('${escapeHtml(snapUrl)}', '_blank')">`
+          : `<div style="text-align:center; padding:12px;">
+               <i class="fa-solid fa-video-slash" style="font-size:24px; display:block; margin-bottom:6px; opacity:0.6;"></i>
+               Belum ada snapshot kamera
+             </div>`;
+
+        return `
+          <div class="snapshot-card">
+            <div class="snapshot-img-wrap">
+              ${imgHtml}
+            </div>
+            <div class="snapshot-meta">
+              <strong>${escapeHtml(m.StudentName)}</strong>
+              <div style="color:var(--text-muted);">NIS: ${escapeHtml(m.NIS)} • ${escapeHtml(m.ClassName)}</div>
+              <div style="margin-top:4px;">
+                <span class="badge ${m.Status === 'SUBMITTED' ? 'badge-green' : 'badge-yellow'}">${escapeHtml(m.Status)}</span>
+                ${m.CheatCount > 0 ? `<span class="badge badge-red">${m.CheatCount}x Pelanggaran</span>` : ''}
+              </div>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Update: ${escapeHtml(snapTime)}</div>
+            </div>
+          </div>
         `;
       }).join('');
     }
 
+    async function loadMonitoringData() {
+      const examId = document.getElementById('monitoringExamSelect').value;
+      const res = await callBackend('getExamMonitoringData', [STATE.token, examId], 'Memuat data monitoring & kecurangan...');
+      if (!res || !res.success) return;
+
+      const tbody = document.getElementById('monitoringTableBody');
+      if (!res.monitoring || res.monitoring.length === 0) {
+        window._monitoringCache = [];
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px;">Belum ada peserta aktif pada ujian yang dipilih.</td></tr>';
+        renderMonitoringSnapshots([]);
+        return;
+      }
+
+      window._monitoringCache = res.monitoring;
+      tbody.innerHTML = res.monitoring.map((m, idx) => `
+        <tr>
+          <td>
+            <strong>${escapeHtml(m.StudentName)}</strong>
+            <div style="font-size:11.5px; color:var(--text-muted);">NIS: ${escapeHtml(m.NIS)}</div>
+          </td>
+          <td><span class="badge badge-blue">${escapeHtml(m.ClassName)}</span></td>
+          <td style="font-size:12.5px;">${escapeHtml(m.ExamTitle)}</td>
+          <td><span class="badge ${m.Status === 'SUBMITTED' ? 'badge-green' : 'badge-yellow'}">${escapeHtml(m.Status)}</span></td>
+          <td>${m.IsLoggedIn ? '<span class="badge badge-green">Aktif / Terkunci</span>' : '<span class="badge badge-gray">Offline</span>'}</td>
+          <td>
+            ${m.CheatCount > 0
+              ? `<span class="badge badge-red" style="cursor:pointer;" onclick="openCheatLogDetailModal(${idx})" title="Klik untuk melihat riwayat waktu">
+                   <i class="fa-solid fa-triangle-exclamation"></i> ${m.CheatCount}x Pelanggaran
+                 </span>
+                 <div style="font-size:11px; color:var(--danger); margin-top:3px;">Terakhir: ${escapeHtml(m.LastCheatTime)}</div>`
+              : '<span class="badge badge-green">Aman (0)</span>'}
+          </td>
+          <td>
+            <button class="btn btn-warning btn-sm" onclick="handleResetStudentLogin('${m.StudentID}', '${escapeHtml(m.StudentName)}')">
+              <i class="fa-solid fa-unlock-keyhole"></i> Reset Login
+            </button>
+          </td>
+        </tr>
+      `).join('');
+
+      if (_monitoringSubView === 'SNAPSHOT') {
+        renderMonitoringSnapshots(res.monitoring);
+      }
+    }
     async function confirmForceCloseStudent(participantId, studentName, examTitle) {
       if (!isSuperAdminRole()) {
         showToast('Akses ditolak: Fitur Force Close hanya dapat dilakukan oleh Super Admin.', 'error');
