@@ -9248,6 +9248,86 @@
       };
       reader.readAsText(fileInput.files[0]);
     }
+
+    /* --- PROCTORING LIVE SNAPSHOT KAMERA (SISI SISWA) --- */
+    let _camStream = null;
+    let _camInterval = null;
+    let _camVideoEl = null;
+    
+    async function startExamCameraSnapshots(participantId, intervalMs = 60000) {
+      stopExamCameraSnapshots();
+      if (!participantId || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    
+      try {
+        _camStream = await navigator.mediaDevices.getUserMedia({
+          video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: 'user' },
+          audio: false
+        });
+    
+        _camVideoEl = document.createElement('video');
+        _camVideoEl.srcObject = _camStream;
+        _camVideoEl.muted = true;
+        _camVideoEl.playsInline = true;
+        await _camVideoEl.play();
+    
+        // Ambil snapshot pertama setelah 3 detik, lalu berkala setiap intervalMs (default 60 detik)
+        setTimeout(() => captureAndUploadSnapshot(participantId), 3000);
+        _camInterval = setInterval(() => captureAndUploadSnapshot(participantId), intervalMs);
+      } catch (err) {
+        console.warn('Kamera tidak tersedia atau izin ditolak:', err);
+      }
+    }
+    
+    async function captureAndUploadSnapshot(participantId) {
+      if (!_camVideoEl || !_camStream || !participantId) return;
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 240;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(_camVideoEl, 0, 0, canvas.width, canvas.height);
+    
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.65));
+        if (!blob) return;
+    
+        // Nama file selalu menimpa file lama per peserta agar hemat penyimpanan
+        const filePath = `snapshots/${participantId}.jpg`;
+        const { error: uploadErr } = await supabaseClient.storage
+          .from('cbt-assets')
+          .upload(filePath, blob, { contentType: 'image/jpeg', upsert: true });
+    
+        if (uploadErr) {
+          console.warn('Gagal upload snapshot:', uploadErr.message);
+          return;
+        }
+    
+        const { data: pubData } = supabaseClient.storage
+          .from('cbt-assets')
+          .getPublicUrl(filePath);
+    
+        // Tambah ?t=... agar browser admin tidak menampilkan cache foto lama
+        const freshUrl = `${pubData.publicUrl}?t=${Date.now()}`;
+    
+        await callBackend('updateCameraSnapshot', [
+          STATE.token,
+          { participantId: participantId, snapshotUrl: freshUrl }
+        ]);
+      } catch (err) {
+        console.warn('Error capture snapshot:', err);
+      }
+    }
+    
+    function stopExamCameraSnapshots() {
+      if (_camInterval) {
+        clearInterval(_camInterval);
+        _camInterval = null;
+      }
+      if (_camStream) {
+        _camStream.getTracks().forEach(t => t.stop());
+        _camStream = null;
+      }
+      _camVideoEl = null;
+    }
   </script>
 </body>
 </html>
