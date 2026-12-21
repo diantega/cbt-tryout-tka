@@ -6957,46 +6957,6 @@
         btnTbl.classList.add('btn-primary');
       }
     }
-
-    function renderMonitoringSnapshots(list) {
-      const grid = document.getElementById('monitoringSnapshotGrid');
-      if (!grid) return;
-
-      if (!list || list.length === 0) {
-        grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:28px; color:var(--text-muted); border:1px solid var(--border); border-radius:10px;">
-          Belum ada peserta aktif / snapshot kamera pada ujian yang dipilih.
-        </div>`;
-        return;
-      }
-
-      grid.innerHTML = list.map(m => {
-        const snapUrl = m.LastSnapshotURL || m.CameraSnapshotURL || '';
-        const snapTime = m.LastSnapshotTime || m.UpdatedAt || '-';
-        const imgHtml = snapUrl
-          ? `<img src="${escapeHtml(snapUrl)}" alt="Snapshot ${escapeHtml(m.StudentName)}" onclick="window.open('${escapeHtml(snapUrl)}', '_blank')">`
-          : `<div style="text-align:center; padding:12px;">
-               <i class="fa-solid fa-video-slash" style="font-size:24px; display:block; margin-bottom:6px; opacity:0.6;"></i>
-               Belum ada snapshot kamera
-             </div>`;
-
-        return `
-          <div class="snapshot-card">
-            <div class="snapshot-img-wrap">
-              ${imgHtml}
-            </div>
-            <div class="snapshot-meta">
-              <strong>${escapeHtml(m.StudentName)}</strong>
-              <div style="color:var(--text-muted);">NIS: ${escapeHtml(m.NIS)} • ${escapeHtml(m.ClassName)}</div>
-              <div style="margin-top:4px;">
-                <span class="badge ${m.Status === 'SUBMITTED' ? 'badge-green' : 'badge-yellow'}">${escapeHtml(m.Status)}</span>
-                ${m.CheatCount > 0 ? `<span class="badge badge-red">${m.CheatCount}x Pelanggaran</span>` : ''}
-              </div>
-              <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">Update: ${escapeHtml(snapTime)}</div>
-            </div>
-          </div>
-        `;
-      }).join('');
-    }
     
     function renderMonitoringSnapshots(list) {
       const grid = document.getElementById('monitoringSnapshotGrid');
